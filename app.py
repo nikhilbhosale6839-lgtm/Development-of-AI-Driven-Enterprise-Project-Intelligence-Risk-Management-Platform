@@ -6,10 +6,12 @@ import json
 import uuid
 import shutil
 import logging
+import zipfile
 
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta
 from collections import Counter
+from xml.sax.saxutils import escape
 
 from flask import (
     Flask,
@@ -23,7 +25,64 @@ from werkzeug.utils import secure_filename
 
 
 # ============================================================
-# 1. OPTIONAL LIBRARIES
+# 1. APPLICATION CONFIGURATION
+# ============================================================
+
+BASE_DIR = Path(__file__).resolve().parent
+
+UPLOAD_FOLDER = BASE_DIR / "uploads"
+DATA_FOLDER = BASE_DIR / "data"
+ARCHIVE_FOLDER = BASE_DIR / "archive"
+REPORT_FOLDER = BASE_DIR / "reports"
+
+CHUNKS_FILE = DATA_FOLDER / "chunks.json"
+ANALYSIS_FILE = DATA_FOLDER / "analysis.json"
+HISTORY_FILE = DATA_FOLDER / "upload_history.json"
+SESSION_FILE = DATA_FOLDER / "active_session.json"
+ACTIVITY_FILE = DATA_FOLDER / "activity_log.json"
+
+MAX_FILES = 10
+MAX_FILE_SIZE = 500 * 1024 * 1024
+
+CHUNK_SIZE = 1000
+CHUNK_OVERLAP = 150
+
+ALLOWED_EXTENSIONS = {
+    "pdf",
+    "docx",
+    "txt",
+    "md",
+    "csv",
+    "xlsx",
+    "pptx"
+}
+
+for folder in [
+    UPLOAD_FOLDER,
+    DATA_FOLDER,
+    ARCHIVE_FOLDER,
+    REPORT_FOLDER
+]:
+    folder.mkdir(parents=True, exist_ok=True)
+
+
+app = Flask(__name__)
+
+app.config["UPLOAD_FOLDER"] = str(UPLOAD_FOLDER)
+app.config["MAX_CONTENT_LENGTH"] = MAX_FILE_SIZE
+
+app.secret_key = os.environ.get(
+    "FLASK_SECRET_KEY",
+    "project-risk-advisor-local-secret"
+)
+
+logging.basicConfig(level=logging.INFO)
+
+logger = logging.getLogger(__name__)
+
+
+# ============================================================
+# 2. OPTIONAL LIBRARIES
 # ============================================================
 
 try:
@@ -32,23 +91,27 @@ try:
 except ImportError:
     PDF_AVAILABLE = False
 
+
 try:
     from docx import Document
     DOCX_AVAILABLE = True
 except ImportError:
     DOCX_AVAILABLE = False
 
+
 try:
-    from openpyxl import Workbook, load_workbook
+    from openpyxl import load_workbook, Workbook
     EXCEL_AVAILABLE = True
 except ImportError:
     EXCEL_AVAILABLE = False
+
 
 try:
     from pptx import Presentation
     PPTX_AVAILABLE = True
 except ImportError:
     PPTX_AVAILABLE = False
+
 
 try:
     from reportlab.lib.pagesizes import A4
@@ -61,7 +124,6 @@ try:
     )
     from reportlab.lib import colors
     from reportlab.lib.styles import getSampleStyleSheet
-    from reportlab.lib.units import inch
 
     PDF_REPORT_AVAILABLE = True
 
@@ -70,51 +132,51 @@ except ImportError:
 
 
 # ============================================================
-# 2. FLASK CONFIGURATION
+# 3. DEFAULT DATA
 # ============================================================
 
-app = Flask(__name__)
+def default_analysis():
 
-BASE_DIR = Path(__file__).resolve().parent
+    return {
+        "analysis_available": False,
+        "analysis_status": "Not Analyzed",
+        "project_name": "No Project Uploaded",
+        "health_score": None,
+        "health_status": "No Analysis Available",
 
-DATA_DIR = BASE_DIR / "data"
-UPLOAD_FOLDER = BASE_DIR / "uploads"
-ARCHIVE_FOLDER = DATA_DIR / "archive"
+        "scope_completeness": 0,
 
-CHUNKS_FILE = DATA_DIR / "chunks.json"
-ANALYSIS_FILE = DATA_DIR / "analysis.json"
-SESSION_FILE = DATA_DIR / "active_session.json"
+        "goals": [],
+        "requirements": [],
+        "milestones": [],
+        "deliverables": [],
 
-MAX_CONTENT_LENGTH = 500 * 1024 * 1024
+        "in_scope": [],
+        "out_of_scope": [],
 
-app.config["MAX_CONTENT_LENGTH"] = MAX_CONTENT_LENGTH
-app.config["UPLOAD_FOLDER"] = str(UPLOAD_FOLDER)
+        "responsibilities": [],
+        "dates_found": [],
 
-MAX_FILES_PER_UPLOAD = 10
+        "risks": [],
+        "risk_register": [],
 
-CHUNK_SIZE = 1000
-CHUNK_OVERLAP = 150
+        "blockers": [],
+        "action_items": [],
 
-ALLOWED_EXTENSIONS = {
-    "pdf", "docx", "txt", "md",
-    "csv", "xlsx", "pptx"
-}
+        "user_stories": [],
 
-DATA_DIR.mkdir(parents=True, exist_ok=True)
-UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
-ARCHIVE_FOLDER.mkdir(parents=True, exist_ok=True)
+        "progress": 0,
+        "forecast": {},
 
+        "risk_summary": {
+            "high": 0,
+            "medium": 0,
+            "low": 0
+        },
 
-# ============================================================
-# 3. LOGGING
-# ============================================================
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(message)s"
-)
-
-logger = logging.getLogger("ProjectRiskAdvisor")
+        "created_at": None,
+        "last_updated": None
+    }
 
 
 # ============================================================
@@ -125,11 +187,20 @@ def save_json(path, data):
 
     path = Path(path)
 
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(
+        parents=True,
+        exist_ok=True
+    )
 
-    temporary = path.with_suffix(".tmp")
+    temp_path = path.with_suffix(
+        path.suffix + ".tmp"
+    )
 
-    with open(temporary, "w", encoding="utf-8") as file:
+    with open(
+        temp_path,
+        "w",
+        encoding="utf-8"
+    ) as file:
 
         json.dump(
             data,
@@ -139,436 +210,208 @@ def save_json(path, data):
             default=str
         )
 
-    temporary.replace(path)
+    temp_path.replace(path)
 
 
-def read_json(path, default=None):
+def load_json(path, default=None):
 
-    path = Path(path)
-
-    if not path.exists():
-
-        return default if default is not None else {}
+    if default is None:
+        default = {}
 
     try:
 
-        with open(path, "r", encoding="utf-8") as file:
+        if not Path(path).exists():
+            return default
+
+        with open(
+            path,
+            "r",
+            encoding="utf-8"
+        ) as file:
 
             return json.load(file)
 
     except Exception as error:
 
-        logger.error("JSON read error: %s", error)
+        logger.error(
+            "JSON loading error: %s",
+            error
+        )
 
-        return default if default is not None else {}
+        return default
+
+
+def get_analysis():
+
+    data = load_json(
+        ANALYSIS_FILE,
+        default_analysis()
+    )
+
+    if not isinstance(data, dict):
+        return default_analysis()
+
+    return data
+
+
+def get_chunks():
+
+    chunks = load_json(
+        CHUNKS_FILE,
+        []
+    )
+
+    return chunks if isinstance(chunks, list) else []
+
+
+def save_analysis(data):
+
+    data["last_updated"] = datetime.now().isoformat()
+
+    save_json(
+        ANALYSIS_FILE,
+        data
+    )
 
 
 # ============================================================
-# 5. TEXT CLEANING
+# 5. ACTIVITY LOG
+# ============================================================
+
+def log_activity(action, details=""):
+
+    activities = load_json(
+        ACTIVITY_FILE,
+        []
+    )
+
+    if not isinstance(activities, list):
+        activities = []
+
+    activities.insert(
+        0,
+        {
+            "id": str(uuid.uuid4()),
+            "action": action,
+            "details": details,
+            "timestamp": datetime.now().isoformat()
+        }
+    )
+
+    activities = activities[:200]
+
+    save_json(
+        ACTIVITY_FILE,
+        activities
+    )
+
+
+# ============================================================
+# 6. SESSION MANAGEMENT
+# ============================================================
+
+def create_session():
+
+    return {
+        "session_id": str(uuid.uuid4()),
+        "created_at": datetime.now().isoformat(),
+        "document_count": 0,
+        "status": "Active"
+    }
+
+
+def archive_previous_session():
+    """
+    ARCHIVING DISABLED.
+
+    Previous session files will not be archived.
+    Old uploaded documents will be permanently deleted
+    when a new session starts.
+    """
+    return None
+
+
+def start_new_session():
+
+    # Archive disabled
+    archive_previous_session()
+
+    # Permanently delete old uploaded files
+    for file in UPLOAD_FOLDER.iterdir():
+
+        if file.is_file():
+            file.unlink()
+
+        elif file.is_dir():
+            shutil.rmtree(file)
+
+    # Clear old chunks
+    save_json(
+        CHUNKS_FILE,
+        []
+    )
+
+    # Reset previous analysis
+    save_json(
+        ANALYSIS_FILE,
+        default_analysis()
+    )
+
+    # Clear old activity
+    save_json(
+        ACTIVITY_FILE,
+        []
+    )
+
+    # Create fresh session
+    session = create_session()
+
+    save_json(
+        SESSION_FILE,
+        session
+    )
+
+    log_activity(
+        "New Session",
+        "New project session started. Previous files permanently deleted."
+    )
+
+    return session
+
+# ============================================================
+# 7. TEXT PROCESSING
 # ============================================================
 
 def clean_text(text):
 
-    if text is None:
+    if not text:
         return ""
 
     text = str(text)
 
-    text = text.replace("\x00", " ")
-    text = text.replace("\ufeff", "")
+    text = text.replace(
+        "\x00",
+        " "
+    )
 
-    text = text.replace("\r\n", "\n")
-    text = text.replace("\r", "\n")
-
-    text = re.sub(r"[ \t]+", " ", text)
-
-    text = re.sub(r"\n{3,}", "\n\n", text)
+    text = re.sub(
+        r"\s+",
+        " ",
+        text
+    )
 
     return text.strip()
 
 
-# ============================================================
-# 6. SESSION ARCHIVING
-# ============================================================
-
-def initialize_fresh_session():
-
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-
-    archive_path = ARCHIVE_FOLDER / timestamp
-
-    has_previous_data = (
-        any(UPLOAD_FOLDER.iterdir())
-        or CHUNKS_FILE.exists()
-        or ANALYSIS_FILE.exists()
-        or SESSION_FILE.exists()
-    )
-
-    if has_previous_data:
-
-        archive_path.mkdir(
-            parents=True,
-            exist_ok=True
-        )
-
-        shutil.copytree(
-            UPLOAD_FOLDER,
-            archive_path / "uploads",
-            dirs_exist_ok=True
-        )
-
-        for source in [
-            CHUNKS_FILE,
-            ANALYSIS_FILE,
-            SESSION_FILE
-        ]:
-
-            if source.exists():
-
-                shutil.copy2(
-                    source,
-                    archive_path / source.name
-                )
-
-    for item in UPLOAD_FOLDER.iterdir():
-
-        if item.is_file():
-            item.unlink()
-
-        elif item.is_dir():
-            shutil.rmtree(item)
-
-    save_json(CHUNKS_FILE, [])
-    save_json(ANALYSIS_FILE, {})
-
-    session = {
-
-        "session_id": str(uuid.uuid4())[:12],
-
-        "created_at": datetime.now().isoformat(),
-
-        "document_count": 0,
-
-        "documents": [],
-
-        "analysis_status": "Not Analyzed",
-
-        "last_updated": datetime.now().isoformat()
-
-    }
-
-    save_json(SESSION_FILE, session)
-
-    logger.info(
-        "Fresh session initialized: %s",
-        session["session_id"]
-    )
-
-
-# ============================================================
-# 7. FILE VALIDATION
-# ============================================================
-
-def allowed_file(filename):
-
-    if "." not in filename:
-        return False
-
-    extension = filename.rsplit(".", 1)[1].lower()
-
-    return extension in ALLOWED_EXTENSIONS
-
-
-# ============================================================
-# 8. PDF EXTRACTION
-# ============================================================
-
-def extract_pdf(file_path):
-
-    if not PDF_AVAILABLE:
-
-        raise RuntimeError(
-            "Install pypdf: pip install pypdf"
-        )
-
-    reader = PdfReader(str(file_path))
-
-    pages = []
-
-    for page in reader.pages:
-
-        pages.append(
-            page.extract_text() or ""
-        )
-
-    return "\n".join(pages)
-
-
-# ============================================================
-# 9. DOCX EXTRACTION
-# ============================================================
-
-def extract_docx(file_path):
-
-    if not DOCX_AVAILABLE:
-
-        raise RuntimeError(
-            "Install python-docx"
-        )
-
-    document = Document(str(file_path))
-
-    content = []
-
-    for paragraph in document.paragraphs:
-
-        if paragraph.text.strip():
-
-            content.append(paragraph.text)
-
-    for table in document.tables:
-
-        for row in table.rows:
-
-            content.append(
-                " | ".join(
-                    cell.text for cell in row.cells
-                )
-            )
-
-    return "\n".join(content)
-
-
-# ============================================================
-# 10. TXT / MD EXTRACTION
-# ============================================================
-
-def extract_txt(file_path):
-
-    with open(
-        file_path,
-        "r",
-        encoding="utf-8",
-        errors="ignore"
-    ) as file:
-
-        return file.read()
-
-
-# ============================================================
-# 11. CSV EXTRACTION
-# ============================================================
-
-def extract_csv(file_path):
-
-    content = []
-
-    with open(
-        file_path,
-        "r",
-        encoding="utf-8-sig",
-        errors="ignore",
-        newline=""
-    ) as file:
-
-        reader = csv.reader(file)
-
-        for row in reader:
-
-            content.append(
-                " | ".join(row)
-            )
-
-    return "\n".join(content)
-
-
-# ============================================================
-# 12. EXCEL EXTRACTION
-# ============================================================
-
-def extract_xlsx(file_path):
-
-    if not EXCEL_AVAILABLE:
-
-        raise RuntimeError(
-            "Install openpyxl"
-        )
-
-    workbook = load_workbook(
-        file_path,
-        read_only=True,
-        data_only=True
-    )
-
-    content = []
-
-    try:
-
-        for sheet in workbook.worksheets:
-
-            content.append(
-                "SHEET: " + sheet.title
-            )
-
-            for row in sheet.iter_rows(
-                values_only=True
-            ):
-
-                values = [
-                    str(value)
-                    for value in row
-                    if value is not None
-                ]
-
-                if values:
-
-                    content.append(
-                        " | ".join(values)
-                    )
-
-    finally:
-
-        workbook.close()
-
-    return "\n".join(content)
-
-
-# ============================================================
-# 13. POWERPOINT EXTRACTION
-# ============================================================
-
-def extract_pptx(file_path):
-
-    if not PPTX_AVAILABLE:
-
-        raise RuntimeError(
-            "Install python-pptx"
-        )
-
-    presentation = Presentation(file_path)
-
-    content = []
-
-    for number, slide in enumerate(
-        presentation.slides,
-        start=1
-    ):
-
-        content.append(
-            f"SLIDE {number}"
-        )
-
-        for shape in slide.shapes:
-
-            if hasattr(shape, "text"):
-
-                if shape.text.strip():
-
-                    content.append(shape.text)
-
-    return "\n".join(content)
-
-
-# ============================================================
-# 14. DOCUMENT EXTRACTION ROUTER
-# ============================================================
-
-def extract_document(file_path):
-
-    extension = Path(file_path).suffix.lower()
-
-    extractors = {
-
-        ".pdf": extract_pdf,
-        ".docx": extract_docx,
-        ".txt": extract_txt,
-        ".md": extract_txt,
-        ".csv": extract_csv,
-        ".xlsx": extract_xlsx,
-        ".pptx": extract_pptx
-
-    }
-
-    extractor = extractors.get(extension)
-
-    if not extractor:
-
-        raise ValueError(
-            "Unsupported document format."
-        )
-
-    return clean_text(
-        extractor(file_path)
-    )
-
-
-# ============================================================
-# 15. DOCUMENT CHUNKING
-# ============================================================
-
-def create_chunks(text, filename):
+def extract_sentences(text):
 
     text = clean_text(text)
 
     if not text:
         return []
-
-    chunks = []
-
-    start = 0
-
-    index = 1
-
-    while start < len(text):
-
-        end = start + CHUNK_SIZE
-
-        chunk_text = text[start:end].strip()
-
-        if chunk_text:
-
-            chunks.append({
-
-                "chunk_id": (
-                    f"{uuid.uuid4().hex[:8]}_{index}"
-                ),
-
-                "source": filename,
-
-                "text": chunk_text,
-
-                "created_at": datetime.now().isoformat()
-
-            })
-
-            index += 1
-
-        start += CHUNK_SIZE - CHUNK_OVERLAP
-
-    return chunks
-
-
-# ============================================================
-# PART 2: DOCUMENT UPLOAD, SCOPE, RISKS, BLOCKERS,
-# ACTION ITEMS AND USER STORIES
-# ============================================================
-
-import inspect
-
-
-# ============================================================
-# 1. GENERAL TEXT PROCESSING HELPERS
-# ============================================================
-
-def find_sentences(text):
-
-    if not text:
-        return []
-
-    text = clean_text(text)
 
     sentences = re.split(
-        r'(?<=[.!?])\s+|\n+',
+        r"(?<=[.!?])\s+",
         text
     )
 
@@ -579,895 +422,922 @@ def find_sentences(text):
     ]
 
 
-def find_matching_sentences(text, keywords):
-
-    sentences = find_sentences(text)
-
-    matched = []
-
-    for sentence in sentences:
-
-        sentence_lower = sentence.lower()
-
-        if any(
-            keyword.lower() in sentence_lower
-            for keyword in keywords
-        ):
-
-            matched.append(sentence)
-
-    return matched
-
-
-def unique_items(items):
+def unique_items(items, limit=100):
 
     result = []
     seen = set()
 
     for item in items:
 
-        if isinstance(item, dict):
+        item = clean_text(item)
 
-            key = json.dumps(
-                item,
-                sort_keys=True,
-                default=str
-            )
+        if not item:
+            continue
 
-        else:
+        key = item.lower()
 
-            key = str(item).strip().lower()
-
-        if key and key not in seen:
+        if key not in seen:
 
             seen.add(key)
             result.append(item)
 
+        if len(result) >= limit:
+            break
+
     return result
 
 
-def extract_all_document_text():
+def keyword_matches(text, keywords):
 
-    chunks = read_json(CHUNKS_FILE, [])
+    text = text.lower()
 
-    if not isinstance(chunks, list):
-        return ""
+    return any(
+        keyword.lower() in text
+        for keyword in keywords
+    )
 
-    text_parts = []
 
-    for chunk in chunks:
+# ============================================================
+# 8. DOCUMENT EXTRACTION
+# ============================================================
 
-        if isinstance(chunk, dict):
+def extract_pdf(file_path):
 
-            content = (
-                chunk.get("text")
-                or chunk.get("content")
-                or chunk.get("chunk_text")
-                or ""
+    if not PDF_AVAILABLE:
+        raise RuntimeError("pypdf is not installed.")
+
+    reader = PdfReader(str(file_path))
+
+    pages = []
+
+    for page in reader.pages:
+
+        page_text = page.extract_text() or ""
+
+        if page_text:
+            pages.append(page_text)
+
+    return "\n".join(pages)
+
+
+def extract_docx(file_path):
+
+    if not DOCX_AVAILABLE:
+        raise RuntimeError("python-docx is not installed.")
+
+    document = Document(str(file_path))
+
+    paragraphs = [
+        paragraph.text
+        for paragraph in document.paragraphs
+    ]
+
+    for table in document.tables:
+
+        for row in table.rows:
+
+            paragraphs.append(
+                " | ".join(
+                    cell.text
+                    for cell in row.cells
+                )
             )
 
-            if content:
-                text_parts.append(str(content))
-
-    return "\n".join(text_parts)
+    return "\n".join(paragraphs)
 
 
-# ============================================================
-# 2. DOCUMENT UPLOAD API
-# ============================================================
-
-@app.route("/upload", methods=["POST"])
-def upload_documents():
+def extract_txt(file_path):
 
     try:
 
-        uploaded_files = []
+        return Path(file_path).read_text(
+            encoding="utf-8"
+        )
 
-        # Support multiple frontend field names
-        for field_name in ["files", "documents", "file"]:
+    except UnicodeDecodeError:
 
-            files = request.files.getlist(field_name)
+        return Path(file_path).read_text(
+            encoding="latin-1"
+        )
 
-            for uploaded_file in files:
 
-                if uploaded_file and uploaded_file.filename:
+def extract_csv(file_path):
 
-                    uploaded_files.append(uploaded_file)
+    rows = []
 
-        if not uploaded_files:
+    with open(
+        file_path,
+        "r",
+        encoding="utf-8-sig",
+        errors="replace"
+    ) as file:
 
-            return jsonify({
-                "success": False,
-                "message": "Please select at least one document."
-            }), 400
+        reader = csv.reader(file)
 
-        if len(uploaded_files) > MAX_FILES_PER_UPLOAD:
+        for row in reader:
 
-            return jsonify({
-                "success": False,
-                "message": (
-                    f"Maximum {MAX_FILES_PER_UPLOAD} files "
-                    "are allowed per upload."
-                )
-            }), 400
-
-        os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-
-        existing_chunks = read_json(CHUNKS_FILE, [])
-
-        if not isinstance(existing_chunks, list):
-            existing_chunks = []
-
-        session = read_json(SESSION_FILE, {})
-
-        if not isinstance(session, dict):
-            session = {}
-
-        uploaded_document_details = []
-
-        total_chunks_added = 0
-
-        errors = []
-
-        for uploaded_file in uploaded_files:
-
-            original_filename = uploaded_file.filename
-
-            if not allowed_file(original_filename):
-
-                errors.append({
-                    "filename": original_filename,
-                    "error": "Unsupported file format."
-                })
-
-                continue
-
-            safe_filename = secure_filename(original_filename)
-
-            if not safe_filename:
-                safe_filename = f"document_{uuid.uuid4().hex}.txt"
-
-            extension = Path(safe_filename).suffix.lower()
-
-            unique_filename = (
-                f"{Path(safe_filename).stem}_"
-                f"{uuid.uuid4().hex[:8]}"
-                f"{extension}"
+            rows.append(
+                " | ".join(row)
             )
 
-            file_path = os.path.join(
-                UPLOAD_FOLDER,
-                unique_filename
-            )
+    return "\n".join(rows)
 
-            try:
 
-                uploaded_file.save(file_path)
+def extract_xlsx(file_path):
 
-                # Use the document extraction function
-                # created in Part 1.
-                extracted_text = extract_document(file_path)
+    if not EXCEL_AVAILABLE:
+        raise RuntimeError("openpyxl is not installed.")
 
-                extracted_text = clean_text(extracted_text)
+    workbook = load_workbook(
+        file_path,
+        read_only=True,
+        data_only=True
+    )
 
-                if not extracted_text:
+    output = []
 
-                    os.remove(file_path)
+    for sheet in workbook.worksheets:
 
-                    errors.append({
-                        "filename": original_filename,
-                        "error": "No readable text found in document."
-                    })
+        output.append(
+            "Sheet: " + sheet.title
+        )
 
-                    continue
+        for row in sheet.iter_rows(
+            values_only=True
+        ):
 
-                # Generate chunks
-                document_chunks = create_chunks(
-                    extracted_text,
-                    original_filename
+            values = [
+                str(value)
+                for value in row
+                if value is not None
+            ]
+
+            if values:
+                output.append(
+                    " | ".join(values)
                 )
 
-                if not isinstance(document_chunks, list):
+    workbook.close()
 
-                    document_chunks = []
+    return "\n".join(output)
 
-                if not document_chunks:
 
-                    os.remove(file_path)
+def extract_pptx(file_path):
 
-                    errors.append({
-                        "filename": original_filename,
-                        "error": "Unable to generate document chunks."
-                    })
+    if not PPTX_AVAILABLE:
+        raise RuntimeError("python-pptx is not installed.")
 
-                    continue
+    presentation = Presentation(
+        str(file_path)
+    )
 
-                # Add metadata to every chunk
-                for index, chunk in enumerate(document_chunks):
+    output = []
 
-                    if not isinstance(chunk, dict):
+    for slide_number, slide in enumerate(
+        presentation.slides,
+        start=1
+    ):
 
-                        chunk = {
-                            "text": str(chunk)
-                        }
+        output.append(
+            f"Slide {slide_number}"
+        )
 
-                        document_chunks[index] = chunk
+        for shape in slide.shapes:
 
-                    chunk["document_id"] = unique_filename
-                    chunk["filename"] = original_filename
-                    chunk["chunk_index"] = index
+            if hasattr(shape, "text"):
 
-                    if not chunk.get("id"):
+                if shape.text.strip():
+                    output.append(shape.text)
 
-                        chunk["id"] = str(uuid.uuid4())
+    return "\n".join(output)
 
-                existing_chunks.extend(document_chunks)
 
-                total_chunks_added += len(document_chunks)
+def extract_document_text(file_path):
 
-                uploaded_document_details.append({
+    extension = Path(file_path).suffix.lower()
 
-                    "id": unique_filename,
+    if extension == ".pdf":
+        return extract_pdf(file_path)
 
-                    "filename": original_filename,
+    if extension == ".docx":
+        return extract_docx(file_path)
 
-                    "stored_filename": unique_filename,
+    if extension in [".txt", ".md"]:
+        return extract_txt(file_path)
 
-                    "file_type": extension,
+    if extension == ".csv":
+        return extract_csv(file_path)
 
-                    "file_size": os.path.getsize(file_path),
+    if extension == ".xlsx":
+        return extract_xlsx(file_path)
 
-                    "chunks": len(document_chunks),
+    if extension == ".pptx":
+        return extract_pptx(file_path)
 
-                    "characters": len(extracted_text),
-
-                    "uploaded_at": datetime.now().isoformat()
-
-                })
-
-            except Exception as file_error:
-
-                if os.path.exists(file_path):
-
-                    try:
-                        os.remove(file_path)
-                    except Exception:
-                        pass
-
-                errors.append({
-
-                    "filename": original_filename,
-
-                    "error": str(file_error)
-
-                })
-
-                app.logger.exception(
-                    "Document processing failed: %s",
-                    original_filename
-                )
-
-        if not uploaded_document_details:
-
-            return jsonify({
-
-                "success": False,
-
-                "message": "No documents could be processed.",
-
-                "errors": errors
-
-            }), 400
-
-        # Save chunks
-        save_json(CHUNKS_FILE, existing_chunks)
-
-        # Update active session
-        session_documents = session.get("documents", [])
-
-        if not isinstance(session_documents, list):
-            session_documents = []
-
-        session_documents.extend(uploaded_document_details)
-
-        session["documents"] = session_documents
-
-        session["total_documents"] = len(session_documents)
-
-        session["total_chunks"] = len(existing_chunks)
-
-        session["last_upload"] = datetime.now().isoformat()
-
-        session["updated_at"] = datetime.now().isoformat()
-
-        save_json(SESSION_FILE, session)
-
-        # Clear previous analysis after new upload
-        save_json(ANALYSIS_FILE, {})
-
-        return jsonify({
-
-            "success": True,
-
-            "message": (
-                f"{len(uploaded_document_details)} document(s) "
-                "uploaded and processed successfully."
-            ),
-
-            "uploaded_files": uploaded_document_details,
-
-            "total_documents": len(session_documents),
-
-            "total_chunks": len(existing_chunks),
-
-            "new_chunks_added": total_chunks_added,
-
-            "errors": errors
-
-        }), 200
-
-    except Exception as error:
-
-        app.logger.exception("Upload API failed")
-
-        return jsonify({
-
-            "success": False,
-
-            "message": "Document upload failed.",
-
-            "error": str(error)
-
-        }), 500
+    raise ValueError(
+        "Unsupported document format."
+    )
 
 
 # ============================================================
-# 3. PROJECT SCOPE EXTRACTION
+# 9. DOCUMENT CHUNKING
 # ============================================================
 
-def extract_project_scope(text):
+def create_chunks(text, filename):
 
-    sentences = find_sentences(text)
+    text = clean_text(text)
 
-    in_scope_keywords = [
+    chunks = []
 
+    if not text:
+        return chunks
+
+    start = 0
+
+    while start < len(text):
+
+        end = start + CHUNK_SIZE
+
+        chunk_text = text[start:end]
+
+        if chunk_text.strip():
+
+            chunks.append({
+                "id": str(uuid.uuid4()),
+                "filename": filename,
+                "content": chunk_text,
+                "created_at": datetime.now().isoformat()
+            })
+
+        start = end - CHUNK_OVERLAP
+
+        if start < 0:
+            start = 0
+
+        if end >= len(text):
+            break
+
+    return chunks
+
+
+# ============================================================
+# 10. PROJECT NAME EXTRACTION
+# ============================================================
+
+def extract_project_name(text, filenames=None):
+
+    sentences = extract_sentences(text)
+
+    patterns = [
+        r"project\s+name\s*[:\-]\s*(.+)",
+        r"project\s+title\s*[:\-]\s*(.+)",
+        r"title\s*[:\-]\s*(.+)",
+        r"project\s*[:\-]\s*(.+)",
+        r"system\s+name\s*[:\-]\s*(.+)"
+    ]
+
+    for sentence in sentences:
+
+        for pattern in patterns:
+
+            match = re.search(
+                pattern,
+                sentence,
+                re.IGNORECASE
+            )
+
+            if match:
+
+                name = match.group(1).strip()
+
+                if name:
+                    return name[:150]
+
+    if filenames:
+
+        filename = Path(
+            str(filenames[0])
+        ).stem
+
+        filename = filename.replace("_", " ")
+        filename = filename.replace("-", " ")
+
+        if filename.strip():
+            return filename[:150]
+
+    return "Enterprise Project"
+
+
+# ============================================================
+# 11. PROJECT GOALS
+# ============================================================
+
+def extract_goals(text):
+
+    keywords = [
+        "objective",
+        "goal",
+        "aim",
+        "purpose",
+        "intention",
+        "to develop",
+        "to implement",
+        "to create",
+        "to improve"
+    ]
+
+    results = []
+
+    for sentence in extract_sentences(text):
+
+        if keyword_matches(
+            sentence,
+            keywords
+        ):
+
+            results.append(sentence)
+
+    return unique_items(results, 50)
+
+
+# ============================================================
+# 12. REQUIREMENTS EXTRACTION
+# ============================================================
+
+def extract_requirements(text):
+
+    keywords = [
+        "requirement",
+        "shall",
+        "must",
+        "should",
+        "functionality",
+        "feature",
+        "system should",
+        "system must",
+        "user should",
+        "user can"
+    ]
+
+    results = []
+
+    for sentence in extract_sentences(text):
+
+        if keyword_matches(
+            sentence,
+            keywords
+        ):
+
+            results.append(sentence)
+
+    return unique_items(results, 100)
+
+
+# ============================================================
+# 13. MILESTONES EXTRACTION
+# ============================================================
+
+def extract_milestones(text):
+
+    keywords = [
+        "milestone",
+        "phase",
+        "stage",
+        "sprint",
+        "release",
+        "deployment",
+        "testing phase",
+        "development phase"
+    ]
+
+    results = []
+
+    for sentence in extract_sentences(text):
+
+        if keyword_matches(
+            sentence,
+            keywords
+        ):
+
+            results.append(sentence)
+
+    return unique_items(results, 50)
+
+
+# ============================================================
+# 14. DELIVERABLES EXTRACTION
+# ============================================================
+
+def extract_deliverables(text):
+
+    keywords = [
+        "deliverable",
+        "documentation",
+        "report",
+        "dashboard",
+        "application",
+        "prototype",
+        "module",
+        "software",
+        "system",
+        "user manual",
+        "test report",
+        "deployment package"
+    ]
+
+    results = []
+
+    for sentence in extract_sentences(text):
+
+        if keyword_matches(
+            sentence,
+            keywords
+        ):
+
+            results.append(sentence)
+
+    return unique_items(results, 100)
+
+
+# ============================================================
+# 15. IN-SCOPE EXTRACTION
+# ============================================================
+
+def extract_in_scope(text):
+
+    keywords = [
         "in scope",
+        "within scope",
         "included",
         "will include",
         "project includes",
-        "shall include",
-        "within scope",
-        "requirement",
-        "functionality",
-        "feature",
-        "implementation",
-        "development",
-        "integration",
-        "deployment"
-
+        "covered by the project",
+        "scope includes"
     ]
 
-    out_scope_keywords = [
+    results = []
 
+    for sentence in extract_sentences(text):
+
+        if keyword_matches(
+            sentence,
+            keywords
+        ):
+
+            results.append(sentence)
+
+    return unique_items(results, 100)
+
+
+# ============================================================
+# 16. OUT-OF-SCOPE EXTRACTION
+# ============================================================
+
+def extract_out_of_scope(text):
+
+    keywords = [
         "out of scope",
         "excluded",
         "not included",
         "will not include",
-        "not part of",
-        "outside scope",
         "not covered",
-        "excluded from"
-
+        "outside the scope",
+        "not part of this project"
     ]
 
-    deliverable_keywords = [
+    results = []
 
-        "deliverable",
-        "final report",
-        "documentation",
-        "application",
-        "software",
-        "system",
-        "dashboard",
-        "prototype",
-        "deployment",
-        "test report",
-        "user manual",
-        "training",
-        "source code",
-        "release"
+    for sentence in extract_sentences(text):
 
+        if keyword_matches(
+            sentence,
+            keywords
+        ):
+
+            results.append(sentence)
+
+    return unique_items(results, 100)
+
+
+# ============================================================
+# 17. RESPONSIBILITIES EXTRACTION
+# ============================================================
+
+def extract_responsibilities(text):
+
+    keywords = [
+        "responsible for",
+        "responsibility",
+        "project manager",
+        "team lead",
+        "developer",
+        "tester",
+        "administrator",
+        "stakeholder",
+        "owner",
+        "assigned to"
     ]
 
-    in_scope = []
+    results = []
 
-    out_of_scope = []
+    for sentence in extract_sentences(text):
 
-    deliverables = []
-
-    for sentence in sentences:
-
-        sentence_lower = sentence.lower()
-
-        if any(
-            keyword in sentence_lower
-            for keyword in out_scope_keywords
+        if keyword_matches(
+            sentence,
+            keywords
         ):
 
-            out_of_scope.append(sentence)
+            results.append(sentence)
 
-        elif any(
-            keyword in sentence_lower
-            for keyword in in_scope_keywords
-        ):
+    return unique_items(results, 50)
 
-            in_scope.append(sentence)
 
-        if any(
-            keyword in sentence_lower
-            for keyword in deliverable_keywords
-        ):
+# ============================================================
+# 18. PROJECT DATE EXTRACTION
+# ============================================================
 
-            deliverables.append(sentence)
+def extract_project_dates(text):
 
-    in_scope = unique_items(in_scope)
+    date_pattern = (
+        r"\b(?:"
+        r"\d{1,2}[/-]\d{1,2}[/-]\d{2,4}"
+        r"|"
+        r"\d{4}-\d{2}-\d{2}"
+        r")\b"
+    )
 
-    out_of_scope = unique_items(out_of_scope)
+    dates = re.findall(
+        date_pattern,
+        text
+    )
 
-    deliverables = unique_items(deliverables)
+    return unique_items(dates, 20)
+
+
+# ============================================================
+# 19. SCOPE ANALYSIS
+# ============================================================
+
+def analyze_project_scope(text, filenames=None):
+
+    goals = extract_goals(text)
+
+    requirements = extract_requirements(text)
+
+    milestones = extract_milestones(text)
+
+    deliverables = extract_deliverables(text)
+
+    in_scope = extract_in_scope(text)
+
+    out_of_scope = extract_out_of_scope(text)
+
+    responsibilities = extract_responsibilities(text)
+
+    dates_found = extract_project_dates(text)
+
+    project_name = extract_project_name(
+        text,
+        filenames
+    )
+
+    fields = [
+        goals,
+        requirements,
+        milestones,
+        deliverables,
+        in_scope,
+        out_of_scope
+    ]
+
+    completeness = int(
+        sum(bool(field) for field in fields)
+        / len(fields)
+        * 100
+    )
 
     return {
+        "project_name": project_name,
 
-        "scope": {
-
-            "total_scope_items": (
-                len(in_scope) + len(out_of_scope)
-            ),
-
-            "summary": (
-                f"Identified {len(in_scope)} in-scope "
-                f"and {len(out_of_scope)} out-of-scope items."
-            )
-
-        },
+        "goals": goals,
+        "requirements": requirements,
+        "milestones": milestones,
+        "deliverables": deliverables,
 
         "in_scope": in_scope,
-
         "out_of_scope": out_of_scope,
 
-        "deliverables": deliverables
+        "responsibilities": responsibilities,
+        "dates_found": dates_found,
 
+        "scope_completeness": completeness
     }
 
 
 # ============================================================
-# 4. RISK DETECTION
+# 20. RISK DETECTION
 # ============================================================
+
+RISK_KEYWORDS = {
+
+    "High": [
+        "critical",
+        "severe",
+        "failure",
+        "security breach",
+        "data loss",
+        "project cancellation",
+        "major delay",
+        "budget overrun",
+        "system outage",
+        "unavailable"
+    ],
+
+    "Medium": [
+        "delay",
+        "dependency",
+        "resource shortage",
+        "integration issue",
+        "performance issue",
+        "testing issue",
+        "unclear requirement",
+        "technical issue"
+    ],
+
+    "Low": [
+        "minor issue",
+        "documentation gap",
+        "small change",
+        "improvement",
+        "review pending"
+    ]
+}
+
 
 def detect_risks(text):
 
-    sentences = find_sentences(text)
-
-    risk_patterns = {
-
-        "High": [
-
-            "critical risk",
-            "project failure",
-            "data breach",
-            "security breach",
-            "system failure",
-            "major delay",
-            "budget overrun",
-            "severe impact",
-            "production failure",
-            "cannot deliver",
-            "unavailable"
-
-        ],
-
-        "Medium": [
-
-            "delay",
-            "dependency",
-            "resource shortage",
-            "resource constraint",
-            "integration issue",
-            "technical issue",
-            "performance issue",
-            "cost increase",
-            "schedule risk",
-            "vendor dependency",
-            "requirement change",
-            "limited resources"
-
-        ],
-
-        "Low": [
-
-            "minor issue",
-            "documentation gap",
-            "small change",
-            "low priority",
-            "review pending",
-            "monitoring required",
-            "training required"
-
-        ]
-
-    }
-
     risks = []
 
-    for sentence in sentences:
+    for sentence in extract_sentences(text):
 
-        sentence_lower = sentence.lower()
+        severity = None
 
-        detected_severity = None
+        for level in [
+            "High",
+            "Medium",
+            "Low"
+        ]:
 
-        detected_keywords = []
+            if keyword_matches(
+                sentence,
+                RISK_KEYWORDS[level]
+            ):
 
-        for severity in ["High", "Medium", "Low"]:
-
-            matches = [
-
-                keyword
-                for keyword in risk_patterns[severity]
-                if keyword in sentence_lower
-
-            ]
-
-            if matches:
-
-                detected_severity = severity
-
-                detected_keywords = matches
-
+                severity = level
                 break
 
-        if detected_severity:
+        if severity:
 
             risks.append({
-
-                "id": f"RISK-{uuid.uuid4().hex[:8].upper()}",
-
-                "title": sentence[:150],
-
+                "id": str(uuid.uuid4()),
+                "risk": sentence,
                 "description": sentence,
-
-                "severity": detected_severity,
-
+                "severity": severity,
                 "category": "Project Risk",
-
-                "keywords": detected_keywords,
-
                 "status": "Open",
-
+                "probability": "Medium",
+                "impact": severity,
                 "mitigation": (
-                    "Review the risk, identify its root cause, "
-                    "assign an owner and define mitigation actions."
-                )
-
+                    "Review the risk, assign an owner "
+                    "and define preventive actions."
+                ),
+                "owner": "Unassigned",
+                "created_at": datetime.now().isoformat()
             })
-
-    risks = unique_items(risks)
 
     return risks
 
 
 # ============================================================
-# 5. BLOCKER DETECTION
+# 21. RISK REGISTER
 # ============================================================
 
-def detect_blockers(text):
+def create_risk_register(risks):
 
-    blocker_keywords = [
+    register = []
 
+    for risk in risks:
+
+        register.append({
+            "id": risk["id"],
+            "risk": risk["risk"],
+            "severity": risk["severity"],
+            "probability": risk.get(
+                "probability",
+                "Medium"
+            ),
+            "impact": risk.get(
+                "impact",
+                "Medium"
+            ),
+            "owner": risk.get(
+                "owner",
+                "Unassigned"
+            ),
+            "status": risk.get(
+                "status",
+                "Open"
+            ),
+            "mitigation": risk.get(
+                "mitigation",
+                ""
+            )
+        })
+
+    return register
+
+
+def calculate_risk_summary(risks):
+
+    summary = {
+        "high": 0,
+        "medium": 0,
+        "low": 0
+    }
+
+    for risk in risks:
+
+        severity = risk.get(
+            "severity",
+            "Low"
+        ).lower()
+
+        if severity in summary:
+            summary[severity] += 1
+
+    return summary
+
+
+# ============================================================
+# 22. BLOCKER IDENTIFICATION
+# ============================================================
+
+def identify_blockers(text):
+
+    keywords = [
         "blocked",
         "blocker",
-        "blocking",
-        "blocked by",
         "waiting for",
         "pending approval",
-        "approval pending",
-        "not available",
+        "dependency issue",
         "unable to proceed",
-        "cannot proceed",
-        "dependency unresolved",
-        "access issue",
-        "environment unavailable",
+        "not available",
         "resource unavailable",
-        "delayed due to",
-        "work stopped"
-
+        "access denied",
+        "approval required"
     ]
-
-    matched_sentences = find_matching_sentences(
-        text,
-        blocker_keywords
-    )
 
     blockers = []
 
-    for sentence in matched_sentences:
+    for sentence in extract_sentences(text):
 
-        blockers.append({
+        if keyword_matches(
+            sentence,
+            keywords
+        ):
 
-            "id": f"BLOCK-{uuid.uuid4().hex[:8].upper()}",
+            blockers.append({
+                "id": str(uuid.uuid4()),
+                "blocker": sentence,
+                "description": sentence,
+                "severity": "Medium",
+                "status": "Open",
+                "owner": "Unassigned",
+                "created_at": datetime.now().isoformat()
+            })
 
-            "title": sentence[:150],
-
-            "description": sentence,
-
-            "severity": "High",
-
-            "status": "Open",
-
-            "owner": "Unassigned",
-
-            "resolution": (
-                "Investigate the blocker and coordinate "
-                "with the responsible team."
-            )
-
-        })
-
-    return unique_items(blockers)
+    return blockers
 
 
 # ============================================================
-# 6. ACTION ITEM EXTRACTION
+# 23. ACTION ITEMS
 # ============================================================
 
-def extract_action_items(text):
+def identify_action_items(text):
 
-    sentences = find_sentences(text)
-
-    action_keywords = [
-
+    keywords = [
         "action",
-        "must",
-        "should",
+        "should complete",
+        "must complete",
         "need to",
-        "needs to",
-        "required to",
-        "will complete",
-        "will prepare",
-        "will review",
-        "will implement",
-        "assign",
-        "resolve",
-        "fix",
-        "complete",
-        "deliver",
         "follow up",
-        "follow-up",
-        "schedule",
-        "verify",
-        "validate",
-        "test",
         "review",
-        "coordinate",
-        "prepare"
-
+        "resolve",
+        "assign",
+        "prepare",
+        "implement",
+        "schedule",
+        "validate",
+        "test"
     ]
 
     actions = []
 
-    for sentence in sentences:
+    for sentence in extract_sentences(text):
 
-        sentence_lower = sentence.lower()
-
-        if any(
-            keyword in sentence_lower
-            for keyword in action_keywords
+        if keyword_matches(
+            sentence,
+            keywords
         ):
 
             actions.append({
-
-                "id": f"ACTION-{uuid.uuid4().hex[:8].upper()}",
-
-                "title": sentence[:150],
-
+                "id": str(uuid.uuid4()),
+                "action": sentence,
                 "description": sentence,
-
-                "owner": "Unassigned",
-
                 "priority": "Medium",
-
                 "status": "Pending",
-
-                "due_date": None
-
+                "owner": "Unassigned",
+                "due_date": "",
+                "created_at": datetime.now().isoformat()
             })
 
-    return unique_items(actions)
+    return actions
 
 
 # ============================================================
-# 7. USER STORY GENERATION
+# 24. USER STORY GENERATION
 # ============================================================
 
-def extract_user_stories(text):
+def generate_user_story(requirement):
 
-    sentences = find_sentences(text)
-
-    requirement_keywords = [
-
-        "user",
-        "customer",
-        "admin",
-        "administrator",
-        "system",
-        "application",
-        "dashboard",
-        "report",
-        "upload",
-        "download",
-        "manage",
-        "view",
-        "generate",
-        "create",
-        "track",
-        "monitor",
-        "analyze",
-        "access",
-        "search",
-        "notification",
-        "authentication",
-        "login"
-
-    ]
-
-    user_stories = []
-
-    for sentence in sentences:
-
-        sentence_lower = sentence.lower()
-
-        matched = [
-
-            keyword
-            for keyword in requirement_keywords
-            if keyword in sentence_lower
-
-        ]
-
-        if matched:
-
-            user_stories.append({
-
-                "id": (
-                    f"US-{uuid.uuid4().hex[:8].upper()}"
-                ),
-
-                "title": sentence[:150],
-
-                "user_story": (
-                    f"As a user, I want {sentence.lower()} "
-                    "so that the project requirement can be achieved."
-                ),
-
-                "description": sentence,
-
-                "acceptance_criteria": [
-
-                    "The functionality should work as described.",
-
-                    "The output should be validated.",
-
-                    "The feature should be tested successfully."
-
-                ],
-
-                "priority": "Medium",
-
-                "status": "Draft"
-
-            })
-
-    return unique_items(user_stories)
-
-# ============================================================
-# PART 3: PROGRESS, HEALTH SCORE, FORECAST AND ANALYSIS
-# ============================================================
-
-
-# ============================================================
-# 1. PROJECT PROGRESS CALCULATION
-# ============================================================
-
-def calculate_progress(text, actions=None):
-
-    actions = actions or []
-
-    sentences = find_sentences(text)
-
-    completed_keywords = [
-        "completed",
-        "successfully completed",
-        "finished",
-        "implemented",
-        "delivered",
-        "approved",
-        "closed",
-        "resolved"
-    ]
-
-    pending_keywords = [
-        "pending",
-        "not started",
-        "yet to start",
-        "planned",
-        "upcoming",
-        "waiting",
-        "in progress",
-        "ongoing"
-    ]
-
-    completed_count = 0
-    pending_count = 0
-
-    for sentence in sentences:
-
-        sentence_lower = sentence.lower()
-
-        if any(keyword in sentence_lower for keyword in completed_keywords):
-            completed_count += 1
-
-        elif any(keyword in sentence_lower for keyword in pending_keywords):
-            pending_count += 1
-
-    action_completed = sum(
-        1 for action in actions
-        if str(action.get("status", "")).lower()
-        in ["completed", "closed", "done", "resolved"]
-    )
-
-    action_total = len(actions)
-
-    action_pending = action_total - action_completed
-
-    if action_total > 0:
-
-        progress_percentage = round(
-            (action_completed / action_total) * 100,
-            2
-        )
-
-    elif completed_count + pending_count > 0:
-
-        progress_percentage = round(
-            completed_count /
-            (completed_count + pending_count) * 100,
-            2
-        )
-
-    else:
-
-        progress_percentage = 0
+    requirement = clean_text(requirement)
 
     return {
+        "id": str(uuid.uuid4()),
 
-        "percentage": progress_percentage,
+        "requirement": requirement,
 
-        "completed": completed_count + action_completed,
+        "user_story": (
+            f"As a project stakeholder, "
+            f"I want {requirement}, "
+            f"so that the project objectives can be achieved."
+        ),
 
-        "pending": pending_count + action_pending,
+        "acceptance_criteria": [
+            "The requirement should be clearly defined.",
+            "The functionality should work as expected.",
+            "The output should be validated.",
+            "Errors should be handled appropriately.",
+            "The feature should be tested before release."
+        ],
 
-        "total_actions": action_total,
+        "status": "Draft",
 
-        "status": (
-            "Completed" if progress_percentage >= 100
-            else "In Progress" if progress_percentage > 0
-            else "Not Started"
-        )
-
+        "created_at": datetime.now().isoformat()
     }
 
 
 # ============================================================
-# 2. PROJECT HEALTH SCORE
+# 25. PROJECT PROGRESS
+# ============================================================
+
+def calculate_project_progress(text):
+
+    sentences = extract_sentences(text)
+
+    if not sentences:
+        return 0
+
+    completed_keywords = [
+        "completed",
+        "successfully completed",
+        "implemented",
+        "delivered",
+        "approved",
+        "finished",
+        "released"
+    ]
+
+    completed = 0
+
+    for sentence in sentences:
+
+        if keyword_matches(
+            sentence,
+            completed_keywords
+        ):
+
+            completed += 1
+
+    progress = int(
+        completed / len(sentences) * 100
+    )
+
+    return min(progress, 100)
+
+
+# ============================================================
+# 26. PROJECT HEALTH SCORE
 # ============================================================
 
 def calculate_health_score(
@@ -1476,2013 +1346,2225 @@ def calculate_health_score(
     progress
 ):
 
+    if not risks and not blockers and progress == 0:
+        return None
+
     score = 100
 
-    high_risks = sum(
-        1 for risk in risks
-        if risk.get("severity", "").lower() == "high"
-    )
+    for risk in risks:
 
-    medium_risks = sum(
-        1 for risk in risks
-        if risk.get("severity", "").lower() == "medium"
-    )
+        severity = risk.get(
+            "severity",
+            "Low"
+        )
 
-    low_risks = sum(
-        1 for risk in risks
-        if risk.get("severity", "").lower() == "low"
-    )
+        status = risk.get(
+            "status",
+            "Open"
+        )
 
-    score -= high_risks * 15
+        if status.lower() == "open":
 
-    score -= medium_risks * 8
+            if severity == "High":
+                score -= 15
 
-    score -= low_risks * 3
+            elif severity == "Medium":
+                score -= 8
 
-    score -= len(blockers) * 10
+            elif severity == "Low":
+                score -= 3
 
-    progress_percentage = progress.get("percentage", 0)
+    for blocker in blockers:
 
-    if progress_percentage < 25:
-        score -= 10
+        if blocker.get(
+            "status",
+            "Open"
+        ).lower() == "open":
 
-    elif progress_percentage < 50:
+            score -= 8
+
+    if progress < 20:
         score -= 5
 
-    score = max(0, min(100, score))
+    score = max(
+        0,
+        min(100, score)
+    )
 
-    if score >= 85:
+    return score
 
-        status = "Healthy"
-        condition = "Good"
 
-    elif score >= 65:
+def get_health_status(score):
 
-        status = "Moderate"
-        condition = "Needs Monitoring"
+    if score is None:
+        return "No Analysis Available"
 
-    elif score >= 40:
+    if score >= 80:
+        return "Healthy"
 
-        status = "At Risk"
-        condition = "Attention Required"
+    if score >= 60:
+        return "At Risk"
 
-    else:
-
-        status = "Critical"
-        condition = "Immediate Action Required"
-
-    return {
-
-        "score": score,
-
-        "status": status,
-
-        "condition": condition,
-
-        "high_risks": high_risks,
-
-        "medium_risks": medium_risks,
-
-        "low_risks": low_risks,
-
-        "total_risks": len(risks),
-
-        "total_blockers": len(blockers),
-
-        "progress": progress_percentage
-
-    }
+    return "Critical"
 
 
 # ============================================================
-# 3. PROJECT FORECAST
+# 27. PROJECT FORECAST
 # ============================================================
 
-def generate_forecast(
+def forecast_delivery(
+    progress,
     risks,
     blockers,
-    actions,
-    progress
+    actions
 ):
 
     high_risks = sum(
         1 for risk in risks
-        if risk.get("severity", "").lower() == "high"
+        if risk.get("severity") == "High"
+        and risk.get("status") == "Open"
     )
 
     medium_risks = sum(
         1 for risk in risks
-        if risk.get("severity", "").lower() == "medium"
+        if risk.get("severity") == "Medium"
+        and risk.get("status") == "Open"
     )
 
-    completed_actions = sum(
+    open_blockers = sum(
+        1 for blocker in blockers
+        if blocker.get("status") == "Open"
+    )
+
+    pending_actions = sum(
         1 for action in actions
-        if str(action.get("status", "")).lower()
-        in ["completed", "closed", "done", "resolved"]
+        if action.get("status") != "Completed"
     )
-
-    pending_actions = [
-        action for action in actions
-        if str(action.get("status", "")).lower()
-        not in ["completed", "closed", "done", "resolved"]
-    ]
-
-    total_actions = len(actions)
-
-    pending_count = len(pending_actions)
-
-    progress_percentage = progress.get("percentage", 0)
-
-    if high_risks > 0 or len(blockers) > 2:
-
-        delivery_status = "High Risk"
-
-        prediction = (
-            "Project delivery may be delayed due to "
-            "high-severity risks or unresolved blockers."
-        )
-
-    elif medium_risks > 0 or len(blockers) > 0:
-
-        delivery_status = "Moderate Risk"
-
-        prediction = (
-            "Project delivery requires monitoring. "
-            "Resolve pending dependencies and medium risks."
-        )
-
-    else:
-
-        delivery_status = "On Track"
-
-        prediction = (
-            "No major delivery threats were identified "
-            "from the available project information."
-        )
-
-    if total_actions > 0:
-
-        completion_rate = round(
-            completed_actions / total_actions * 100,
-            2
-        )
-
-    else:
-
-        completion_rate = progress_percentage
 
     recommendations = []
 
     if high_risks:
-
         recommendations.append(
-            "Prioritize mitigation of all high-severity risks."
+            "Prioritize resolution of high-severity risks."
         )
 
-    if blockers:
-
+    if open_blockers:
         recommendations.append(
-            "Assign owners and target dates to unresolved blockers."
+            "Resolve open blockers immediately."
         )
 
-    if pending_count:
-
+    if pending_actions:
         recommendations.append(
-            "Review and track all pending action items."
+            "Review and assign pending action items."
         )
 
-    if progress_percentage < 50:
-
+    if progress < 50:
         recommendations.append(
-            "Review project schedule and improve execution progress."
+            "Monitor project progress closely."
         )
 
     if not recommendations:
-
         recommendations.append(
-            "Continue regular project monitoring and status reviews."
+            "Continue monitoring project performance."
         )
 
+    if high_risks >= 3 or open_blockers >= 3:
+
+        status = "High Risk"
+
+    elif high_risks or open_blockers:
+
+        status = "At Risk"
+
+    else:
+
+        status = "On Track"
+
     return {
-
-        "delivery_status": delivery_status,
-
-        "prediction": prediction,
-
-        "completion_rate": completion_rate,
-
-        "completed_actions": completed_actions,
-
-        "pending_actions": pending_count,
-
-        "total_actions": total_actions,
-
+        "status": status,
+        "completion_percentage": progress,
+        "completed_actions": len(actions) - pending_actions,
+        "pending_actions": pending_actions,
         "high_risks": high_risks,
-
         "medium_risks": medium_risks,
-
-        "blockers": len(blockers),
-
+        "blockers": open_blockers,
         "recommendations": recommendations,
-
-        "pending_action_details": pending_actions
-
+        "prediction": (
+            "Project delivery may be affected by unresolved risks "
+            "and blockers."
+            if status != "On Track"
+            else "Project is currently progressing without major identified blockers."
+        )
     }
 
 
 # ============================================================
-# 4. PROJECT ANALYSIS ENGINE
+# 28. COMPLETE PROJECT ANALYSIS
 # ============================================================
 
-def perform_project_analysis():
+def analyze_project():
 
-    chunks = read_json(CHUNKS_FILE, [])
-
-    session = read_json(SESSION_FILE, {})
+    chunks = get_chunks()
 
     if not chunks:
 
-        raise ValueError(
-            "No document chunks found. Upload documents first."
-        )
+        return {
+            "success": False,
+            "message": "No documents available for analysis."
+        }
 
-    if not isinstance(chunks, list):
-
-        raise ValueError(
-            "Invalid chunk data. Please upload documents again."
-        )
-
-    # Combine all uploaded document text
-    document_text = "\n".join(
-
-        str(chunk.get("text", ""))
-
+    full_text = "\n".join(
+        chunk.get("content", "")
         for chunk in chunks
-
-        if isinstance(chunk, dict)
-
     )
 
-    document_text = clean_text(document_text)
+    filenames = unique_items([
+        chunk.get("filename", "")
+        for chunk in chunks
+    ])
 
-    if not document_text:
+    if not full_text.strip():
 
-        raise ValueError(
-            "No readable document content available for analysis."
-        )
+        return {
+            "success": False,
+            "message": "No readable text found."
+        }
 
-    # ----------------------------------------
-    # SCOPE ANALYSIS
-    # ----------------------------------------
+    scope = analyze_project_scope(
+        full_text,
+        filenames
+    )
 
-    scope_result = extract_project_scope(document_text)
+    risks = detect_risks(
+        full_text
+    )
 
-    # ----------------------------------------
-    # RISK ANALYSIS
-    # ----------------------------------------
+    blockers = identify_blockers(
+        full_text
+    )
 
-    risks = detect_risks(document_text)
+    actions = identify_action_items(
+        full_text
+    )
 
-    # ----------------------------------------
-    # BLOCKER ANALYSIS
-    # ----------------------------------------
+    progress = calculate_project_progress(
+        full_text
+    )
 
-    blockers = detect_blockers(document_text)
+    health_score = calculate_health_score(
+        risks,
+        blockers,
+        progress
+    )
 
-    # ----------------------------------------
-    # ACTION ITEM ANALYSIS
-    # ----------------------------------------
-
-    actions = extract_action_items(document_text)
-
-    # ----------------------------------------
-    # USER STORY GENERATION
-    # ----------------------------------------
-
-    user_stories = extract_user_stories(document_text)
-
-    # ----------------------------------------
-    # PROJECT PROGRESS
-    # ----------------------------------------
-
-    progress = calculate_progress(
-        document_text,
+    forecast = forecast_delivery(
+        progress,
+        risks,
+        blockers,
         actions
     )
 
-    # ----------------------------------------
-    # HEALTH SCORE
-    # ----------------------------------------
+    result = default_analysis()
 
-    health = calculate_health_score(
-        risks,
-        blockers,
-        progress
-    )
+    result.update(scope)
 
-    # ----------------------------------------
-    # PROJECT FORECAST
-    # ----------------------------------------
+    result.update({
 
-    forecast = generate_forecast(
-        risks,
-        blockers,
-        actions,
-        progress
-    )
-
-    # ----------------------------------------
-    # DOCUMENT SUMMARY
-    # ----------------------------------------
-
-    documents = session.get("documents", [])
-
-    if not isinstance(documents, list):
-        documents = []
-
-    total_characters = len(document_text)
-
-    total_words = len(document_text.split())
-
-    # ----------------------------------------
-    # ANALYSIS RESULT
-    # ----------------------------------------
-
-    result = {
-
-        "success": True,
-
-        "project_name": "Project Risk Advisor",
+        "analysis_available": True,
 
         "analysis_status": "Completed",
 
-        "analyzed_at": datetime.now().isoformat(),
+        "health_score": health_score,
 
-        "session_id": session.get("session_id"),
-
-        "documents": documents,
-
-        "document_summary": {
-
-            "total_documents": len(documents),
-
-            "total_chunks": len(chunks),
-
-            "total_characters": total_characters,
-
-            "total_words": total_words
-
-        },
-
-        "scope": scope_result.get("scope", {}),
-
-        "in_scope": scope_result.get("in_scope", []),
-
-        "out_of_scope": scope_result.get("out_of_scope", []),
-
-        "deliverables": scope_result.get("deliverables", []),
+        "health_status": get_health_status(
+            health_score
+        ),
 
         "risks": risks,
 
-        "risk_summary": {
+        "risk_register": create_risk_register(
+            risks
+        ),
 
-            "total": len(risks),
-
-            "high": sum(
-                1 for risk in risks
-                if risk.get("severity") == "High"
-            ),
-
-            "medium": sum(
-                1 for risk in risks
-                if risk.get("severity") == "Medium"
-            ),
-
-            "low": sum(
-                1 for risk in risks
-                if risk.get("severity") == "Low"
-            )
-
-        },
+        "risk_summary": calculate_risk_summary(
+            risks
+        ),
 
         "blockers": blockers,
 
-        "actions": actions,
-
-        "user_stories": user_stories,
+        "action_items": actions,
 
         "progress": progress,
 
-        "health": health,
-
         "forecast": forecast,
 
-        "statistics": {
+        "document_count": len(filenames),
 
-            "total_scope_items": (
-                len(scope_result.get("in_scope", []))
-                + len(scope_result.get("out_of_scope", []))
-            ),
+        "documents": filenames,
 
-            "total_deliverables": len(
-                scope_result.get("deliverables", [])
-            ),
+        "created_at": datetime.now().isoformat(),
 
-            "total_risks": len(risks),
+        "last_updated": datetime.now().isoformat()
+    })
 
-            "total_blockers": len(blockers),
+    save_analysis(result)
 
-            "total_actions": len(actions),
+    log_activity(
+        "Project Analysis",
+        "Project analysis completed."
+    )
 
-            "total_user_stories": len(user_stories)
-
-        }
-
+    return {
+        "success": True,
+        "message": "Project analysis completed successfully.",
+        "analysis": result
     }
-
-    # Save analysis result
-    save_json(ANALYSIS_FILE, result)
-
-    # Update session metadata
-    session["analysis_status"] = "Completed"
-
-    session["last_analysis"] = datetime.now().isoformat()
-
-    session["total_chunks"] = len(chunks)
-
-    save_json(SESSION_FILE, session)
-
-    return result
 
 
 # ============================================================
-# 5. ANALYZE PROJECT API
+# 29. UPLOAD DOCUMENTS - LATEST UPLOAD ONLY
+# ============================================================
+
+def allowed_file(filename):
+    return (
+        "." in filename
+        and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
+    )
+
+
+@app.route("/upload", methods=["POST"])
+def upload_documents():
+
+    files = (
+        request.files.getlist("files")
+        or request.files.getlist("documents")
+    )
+
+    if not files:
+        single_file = request.files.get("file")
+        files = [single_file] if single_file else []
+
+    files = [
+        file for file in files
+        if file and file.filename
+    ]
+
+    if not files:
+        return jsonify({
+            "success": False,
+            "message": "Please select files."
+        }), 400
+
+    if len(files) > MAX_FILES:
+        return jsonify({
+            "success": False,
+            "message": f"Maximum {MAX_FILES} files are allowed."
+        }), 400
+
+    # Temporary staging folder
+    staging_folder = DATA_FOLDER / "upload_staging"
+
+    if staging_folder.exists():
+        shutil.rmtree(staging_folder)
+
+    staging_folder.mkdir(parents=True, exist_ok=True)
+
+    new_chunks = []
+    uploaded = []
+    failed = []
+    used_names = set()
+
+    # --------------------------------------------------------
+    # STEP 1: PROCESS NEW FILES WITHOUT DELETING OLD FILES
+    # --------------------------------------------------------
+
+    for file in files:
+
+        original_name = secure_filename(file.filename)
+
+        if not allowed_file(original_name):
+            failed.append({
+                "filename": original_name,
+                "error": "Unsupported file format."
+            })
+            continue
+
+        filename = original_name
+        name = Path(original_name).stem
+        extension = Path(original_name).suffix
+
+        counter = 1
+
+        while filename.lower() in used_names:
+            filename = f"{name}_{counter}{extension}"
+            counter += 1
+
+        used_names.add(filename.lower())
+
+        destination = staging_folder / filename
+
+        try:
+
+            file.save(destination)
+
+            # Extract document text
+            extracted_text = extract_document_text(destination)
+
+            if not extracted_text or not extracted_text.strip():
+
+                failed.append({
+                    "filename": original_name,
+                    "error": "No readable text found."
+                })
+
+                destination.unlink(missing_ok=True)
+                continue
+
+            # Create chunks only for this new document
+            document_chunks = create_chunks(
+                extracted_text,
+                filename
+            )
+
+            if not document_chunks:
+
+                failed.append({
+                    "filename": original_name,
+                    "error": "Could not create document chunks."
+                })
+
+                destination.unlink(missing_ok=True)
+                continue
+
+            new_chunks.extend(document_chunks)
+
+            uploaded.append({
+                "filename": filename,
+                "chunks": len(document_chunks),
+                "status": "Uploaded"
+            })
+
+        except Exception as error:
+
+            destination.unlink(missing_ok=True)
+
+            failed.append({
+                "filename": original_name,
+                "error": str(error)
+            })
+
+    # --------------------------------------------------------
+    # STEP 2: IF NO NEW FILE IS VALID, KEEP OLD DATA
+    # --------------------------------------------------------
+
+    if not uploaded:
+
+        shutil.rmtree(staging_folder, ignore_errors=True)
+
+        return jsonify({
+            "success": False,
+            "message": "No valid documents were uploaded.",
+            "uploaded": [],
+            "failed": failed
+        }), 400
+
+    # --------------------------------------------------------
+    # STEP 3: REMOVE OLD ACTIVE DOCUMENTS
+    # --------------------------------------------------------
+
+    for old_file in UPLOAD_FOLDER.iterdir():
+
+        if old_file.is_file():
+            old_file.unlink()
+
+        elif old_file.is_dir():
+            shutil.rmtree(old_file)
+
+    # --------------------------------------------------------
+    # STEP 4: MOVE ONLY NEW FILES INTO UPLOAD FOLDER
+    # --------------------------------------------------------
+
+    for item in uploaded:
+
+        source = staging_folder / item["filename"]
+        destination = UPLOAD_FOLDER / item["filename"]
+
+        shutil.move(str(source), str(destination))
+
+    shutil.rmtree(staging_folder, ignore_errors=True)
+
+    # --------------------------------------------------------
+    # STEP 5: REPLACE OLD CHUNKS COMPLETELY
+    # --------------------------------------------------------
+
+    save_json(CHUNKS_FILE, new_chunks)
+
+    # --------------------------------------------------------
+    # STEP 6: RESET OLD ANALYSIS
+    # --------------------------------------------------------
+
+    save_json(ANALYSIS_FILE, default_analysis())
+
+    # --------------------------------------------------------
+    # STEP 7: UPDATE SESSION DOCUMENT COUNT
+    # --------------------------------------------------------
+
+    session = load_json(
+        SESSION_FILE,
+        create_session()
+    )
+
+    session["document_count"] = len(uploaded)
+    session["chunk_count"] = len(new_chunks)
+    session["last_upload"] = datetime.now().isoformat()
+    save_json(SESSION_FILE, session)
+
+    # --------------------------------------------------------
+    # STEP 8: CLEAR OLD ACTIVITY HISTORY AND LOG NEW UPLOAD
+    # --------------------------------------------------------
+
+    save_json(ACTIVITY_FILE, [])
+
+    log_activity(
+        "Documents Uploaded",
+        f"{len(uploaded)} new document(s) uploaded. Previous active documents replaced."
+    )
+
+    # --------------------------------------------------------
+    # STEP 9: RESPONSE
+    # --------------------------------------------------------
+
+    return jsonify({
+        "success": True,
+        "message": "Previous documents replaced successfully.",
+        "uploaded": uploaded,
+        "documents": uploaded,
+        "failed": failed,
+        "total_documents": len(uploaded),
+        "total_chunks": len(new_chunks)
+    }), 200
+
+
+
+# ============================================================
+# 30. ANALYZE API
 # ============================================================
 
 @app.route("/api/analyze", methods=["POST"])
-def analyze_project_api():
+def analyze_api():
 
-    try:
+    result = analyze_project()
 
-        chunks = read_json(CHUNKS_FILE, [])
-
-        if not chunks:
-
-            return jsonify({
-
-                "success": False,
-
-                "message": (
-                    "No uploaded documents found. "
-                    "Please upload documents before analysis."
-                )
-
-            }), 400
-
-        result = perform_project_analysis()
+    if not result.get("success"):
 
         return jsonify({
-
-            "success": True,
-
-            "message": "Project analysis completed successfully.",
-
-            "data": result
-
-        }), 200
-
-    except Exception as error:
-
-        app.logger.exception(
-            "Project analysis failed"
-        )
-
-        return jsonify({
-
             "success": False,
+            "message": result.get(
+                "message",
+                "Project analysis failed."
+            )
+        }), 400
 
-            "message": "Project analysis failed.",
-
-            "error": str(error)
-
-        }), 500
+    return jsonify({
+        "success": True,
+        "message": result.get("message"),
+        "analysis": result.get("analysis")
+    })
 
 
 # ============================================================
-# 6. DASHBOARD API
+# 31. DASHBOARD API
 # ============================================================
 
 @app.route("/api/dashboard", methods=["GET"])
 def dashboard_api():
 
-    try:
+    analysis = get_analysis()
 
-        analysis = read_json(ANALYSIS_FILE, {})
+    activities = load_json(
+        ACTIVITY_FILE,
+        []
+    )
 
-        session = read_json(SESSION_FILE, {})
+    if not isinstance(activities, list):
+        activities = []
 
-        if not isinstance(analysis, dict):
-            analysis = {}
+    documents = [
+        file.name
+        for file in UPLOAD_FOLDER.iterdir()
+        if file.is_file()
+    ]
 
-        if not isinstance(session, dict):
-            session = {}
+    analysis_available = analysis.get(
+        "analysis_available",
+        False
+    )
 
-        if not analysis:
+    return jsonify({
 
-            return jsonify({
+        "success": True,
 
-                "success": True,
+        "analysis_available": analysis_available,
 
-                "message": "Analysis is not available yet.",
+        "project_name": analysis.get(
+            "project_name",
+            "No Project Uploaded"
+        ),
 
-                "data": {
+        "health_score": analysis.get(
+            "health_score"
+        ),
 
-                    "analysis_status": "Waiting for analysis",
+        "health_status": analysis.get(
+            "health_status",
+            "No Analysis Available"
+        ),
 
-                    "documents": session.get("documents", []),
+        "progress": analysis.get(
+            "progress",
+            0
+        ),
 
-                    "total_documents": len(
-                        session.get("documents", [])
-                    ),
+        "scope_completeness": analysis.get(
+            "scope_completeness",
+            0
+        ),
 
-                    "total_chunks": session.get(
-                        "total_chunks", 0
-                    ),
+        "risk_summary": analysis.get(
+            "risk_summary",
+            {
+                "high": 0,
+                "medium": 0,
+                "low": 0
+            }
+        ),
 
-                    "risks": [],
+        "risk_count": len(
+            analysis.get("risks", [])
+        ),
 
-                    "blockers": [],
+        "blocker_count": len(
+            analysis.get("blockers", [])
+        ),
 
-                    "actions": [],
+        "action_count": len(
+            analysis.get("action_items", [])
+        ),
 
-                    "user_stories": [],
+        "document_count": len(documents),
 
-                    "in_scope": [],
+        "documents": documents,
 
-                    "out_of_scope": [],
+        "risks": analysis.get(
+            "risks",
+            []
+        ),
 
-                    "deliverables": [],
+        "blockers": analysis.get(
+            "blockers",
+            []
+        ),
 
-                    "health": {
+        "action_items": analysis.get(
+            "action_items",
+            []
+        ),
 
-                        "score": 0,
+        "forecast": analysis.get(
+            "forecast",
+            {}
+        ),
 
-                        "status": "Not Analyzed",
+        "activities": activities[:10],
 
-                        "condition": "Upload documents and analyze."
-
-                    },
-
-                    "progress": {
-
-                        "percentage": 0,
-
-                        "completed": 0,
-
-                        "pending": 0,
-
-                        "status": "Not Started"
-
-                    },
-
-                    "forecast": {}
-
-                }
-
-            }), 200
-
-        # Keep current session metadata
-        analysis["documents"] = session.get(
-            "documents",
-            analysis.get("documents", [])
+        "last_updated": analysis.get(
+            "last_updated"
         )
+    })
 
-        analysis["total_documents"] = len(
-            analysis.get("documents", [])
+
+# ============================================================
+# 32. PROJECT HEALTH API
+# ============================================================
+
+@app.route("/api/health", methods=["GET"])
+def health_api():
+
+    analysis = get_analysis()
+
+    analysis_available = analysis.get(
+        "analysis_available",
+        False
+    )
+
+    return jsonify({
+
+        "success": True,
+
+        "analysis_available": analysis_available,
+
+        "health_score": analysis.get(
+            "health_score"
+        ),
+
+        "health_status": analysis.get(
+            "health_status",
+            "No Analysis Available"
+        ),
+
+        "risk_summary": analysis.get(
+            "risk_summary",
+            {
+                "high": 0,
+                "medium": 0,
+                "low": 0
+            }
+        ),
+
+        "risk_count": len(
+            analysis.get("risks", [])
+        ),
+
+        "blocker_count": len(
+            analysis.get("blockers", [])
+        ),
+
+        "progress": analysis.get(
+            "progress",
+            0
         )
+    })
 
-        analysis["total_chunks"] = session.get(
-            "total_chunks",
-            analysis.get("document_summary", {}).get(
-                "total_chunks", 0
+
+# ============================================================
+# 33. PROJECT PROGRESS API
+# ============================================================
+
+@app.route("/api/progress", methods=["GET"])
+def progress_api():
+
+    analysis = get_analysis()
+
+    return jsonify({
+
+        "success": True,
+
+        "analysis_available": analysis.get(
+            "analysis_available",
+            False
+        ),
+
+        "progress": analysis.get(
+            "progress",
+            0
+        ),
+
+        "milestones": analysis.get(
+            "milestones",
+            []
+        ),
+
+        "completed_actions": sum(
+            1
+            for action in analysis.get(
+                "action_items",
+                []
             )
+            if action.get("status") == "Completed"
+        ),
+
+        "total_actions": len(
+            analysis.get("action_items", [])
         )
+    })
 
-        return jsonify({
 
-            "success": True,
+# ============================================================
+# 34. RISKS API
+# ============================================================
 
-            "data": analysis
+@app.route("/api/risks", methods=["GET"])
+def risks_api():
 
-        }), 200
+    analysis = get_analysis()
 
-    except Exception as error:
+    risks = analysis.get(
+        "risks",
+        []
+    )
 
-        app.logger.exception(
-            "Dashboard API failed"
+    return jsonify({
+
+        "success": True,
+
+        "analysis_available": analysis.get(
+            "analysis_available",
+            False
+        ),
+
+        "risks": risks,
+
+        "risk_register": analysis.get(
+            "risk_register",
+            []
+        ),
+
+        "risk_summary": analysis.get(
+            "risk_summary",
+            {
+                "high": 0,
+                "medium": 0,
+                "low": 0
+            }
+        ),
+
+        "total_risks": len(risks)
+    })
+
+
+# ============================================================
+# 35. BLOCKERS API
+# ============================================================
+
+@app.route("/api/blockers", methods=["GET"])
+def blockers_api():
+
+    analysis = get_analysis()
+
+    blockers = analysis.get(
+        "blockers",
+        []
+    )
+
+    return jsonify({
+
+        "success": True,
+
+        "analysis_available": analysis.get(
+            "analysis_available",
+            False
+        ),
+
+        "blockers": blockers,
+
+        "total_blockers": len(blockers),
+
+        "open_blockers": sum(
+            1
+            for blocker in blockers
+            if blocker.get("status", "Open") == "Open"
         )
+    })
+
+
+# ============================================================
+# 36. ACTION ITEMS API
+# ============================================================
+
+@app.route("/api/action-items", methods=["GET"])
+def action_items_api():
+
+    analysis = get_analysis()
+
+    actions = analysis.get(
+        "action_items",
+        []
+    )
+
+    return jsonify({
+
+        "success": True,
+
+        "analysis_available": analysis.get(
+            "analysis_available",
+            False
+        ),
+
+        "action_items": actions,
+
+        "total_actions": len(actions),
+
+        "completed_actions": sum(
+            1
+            for action in actions
+            if action.get("status") == "Completed"
+        ),
+
+        "pending_actions": sum(
+            1
+            for action in actions
+            if action.get("status") != "Completed"
+        )
+    })
+
+
+
+# ============================================================
+# 37. FORECAST API
+# ============================================================
+
+@app.route("/api/forecast", methods=["GET"])
+def forecast_api():
+
+    analysis = get_analysis()
+
+    return jsonify({
+
+        "success": True,
+
+        "forecast": analysis.get(
+            "forecast",
+            {}
+        )
+    })
+
+
+# ============================================================
+# 38. ANALYTICS API
+# ============================================================
+
+@app.route("/api/analytics", methods=["GET"])
+def analytics_api():
+
+    analysis = get_analysis()
+
+    return jsonify({
+
+        "success": True,
+
+        "analysis_available": analysis.get(
+            "analysis_available",
+            False
+        ),
+
+        "health_score": analysis.get(
+            "health_score"
+        ),
+
+        "progress": analysis.get(
+            "progress",
+            0
+        ),
+
+        "risk_summary": analysis.get(
+            "risk_summary",
+            {}
+        ),
+
+        "risk_count": len(
+            analysis.get("risks", [])
+        ),
+
+        "blocker_count": len(
+            analysis.get("blockers", [])
+        ),
+
+        "action_count": len(
+            analysis.get("action_items", [])
+        )
+    })
+
+
+# ============================================================
+# 39. SCOPE API
+# ============================================================
+
+@app.route("/api/scope", methods=["GET"])
+def scope_api():
+
+    analysis = get_analysis()
+
+    return jsonify({
+
+        "success": True,
+
+        "project_name": analysis.get(
+            "project_name"
+        ),
+
+        "scope_completeness": analysis.get(
+            "scope_completeness",
+            0
+        ),
+
+        "goals": analysis.get(
+            "goals",
+            []
+        ),
+
+        "requirements": analysis.get(
+            "requirements",
+            []
+        ),
+
+        "milestones": analysis.get(
+            "milestones",
+            []
+        ),
+
+        "in_scope": analysis.get(
+            "in_scope",
+            []
+        ),
+
+        "out_of_scope": analysis.get(
+            "out_of_scope",
+            []
+        ),
+
+        "deliverables": analysis.get(
+            "deliverables",
+            []
+        ),
+
+        "responsibilities": analysis.get(
+            "responsibilities",
+            []
+        )
+    })
+
+
+# ============================================================
+# 40. DELIVERABLES API
+# ============================================================
+
+@app.route("/api/deliverables", methods=["GET"])
+def deliverables_api():
+
+    analysis = get_analysis()
+
+    return jsonify({
+
+        "success": True,
+
+        "deliverables": analysis.get(
+            "deliverables",
+            []
+        )
+    })
+
+
+# ============================================================
+# 41. DOCUMENTATION API
+# ============================================================
+
+@app.route("/api/documentation", methods=["GET"])
+def documentation_api():
+
+    analysis = get_analysis()
+
+    return jsonify({
+
+        "success": True,
+
+        "analysis_available": analysis.get(
+            "analysis_available",
+            False
+        ),
+
+        "project_name": analysis.get(
+            "project_name"
+        ),
+
+        "goals": analysis.get(
+            "goals",
+            []
+        ),
+
+        "requirements": analysis.get(
+            "requirements",
+            []
+        ),
+
+        "milestones": analysis.get(
+            "milestones",
+            []
+        ),
+
+        "in_scope": analysis.get(
+            "in_scope",
+            []
+        ),
+
+        "out_of_scope": analysis.get(
+            "out_of_scope",
+            []
+        ),
+
+        "deliverables": analysis.get(
+            "deliverables",
+            []
+        ),
+
+        "risks": analysis.get(
+            "risks",
+            []
+        ),
+
+        "blockers": analysis.get(
+            "blockers",
+            []
+        ),
+
+        "action_items": analysis.get(
+            "action_items",
+            []
+        )
+    })
+
+
+# ============================================================
+# 42. USER STORIES API
+# ============================================================
+
+@app.route("/api/user-stories", methods=["GET"])
+def get_user_stories():
+
+    analysis = get_analysis()
+
+    return jsonify({
+
+        "success": True,
+
+        "user_stories": analysis.get(
+            "user_stories",
+            []
+        )
+    })
+
+
+@app.route("/api/user-stories", methods=["POST"])
+def create_user_story():
+
+    data = request.get_json(
+        silent=True
+    ) or {}
+
+    requirement = clean_text(
+        data.get("requirement", "")
+    )
+
+    if not requirement:
 
         return jsonify({
 
             "success": False,
 
-            "message": "Unable to load dashboard.",
+            "message": "Requirement is required."
+        }), 400
 
-            "error": str(error)
+    story = generate_user_story(
+        requirement
+    )
 
-        }), 500
+    analysis = get_analysis()
 
+    analysis.setdefault(
+        "user_stories",
+        []
+    )
 
-# ============================================================
-# 7. INDIVIDUAL ANALYSIS APIs
-# ============================================================
+    analysis["user_stories"].append(
+        story
+    )
 
-@app.route("/api/risks", methods=["GET"])
-def get_risks_api():
+    save_analysis(analysis)
 
-    analysis = read_json(ANALYSIS_FILE, {})
-
-    return jsonify({
-
-        "success": True,
-
-        "risks": analysis.get("risks", [])
-
-    })
-
-
-@app.route("/api/blockers", methods=["GET"])
-def get_blockers_api():
-
-    analysis = read_json(ANALYSIS_FILE, {})
+    log_activity(
+        "User Story Created",
+        requirement
+    )
 
     return jsonify({
 
         "success": True,
 
-        "blockers": analysis.get("blockers", [])
+        "message": "User story generated.",
 
+        "user_story": story,
+
+        "story": story
     })
 
 
-@app.route("/api/actions", methods=["GET"])
-def get_actions_api():
+@app.route("/api/user-stories/<story_id>", methods=["PUT"])
+def update_user_story(story_id):
 
-    analysis = read_json(ANALYSIS_FILE, {})
+    data = request.get_json(
+        silent=True
+    ) or {}
+
+    analysis = get_analysis()
+
+    stories = analysis.get(
+        "user_stories",
+        []
+    )
+
+    for story in stories:
+
+        if story.get("id") == story_id:
+
+            story.update({
+                key: value
+                for key, value in data.items()
+                if key in [
+                    "status",
+                    "user_story",
+                    "acceptance_criteria"
+                ]
+            })
+
+            save_analysis(analysis)
+
+            return jsonify({
+                "success": True,
+                "user_story": story
+            })
 
     return jsonify({
-
-        "success": True,
-
-        "actions": analysis.get("actions", [])
-
-    })
+        "success": False,
+        "message": "User story not found."
+    }), 404
 
 
-@app.route("/api/user-stories", methods=["GET"])
-def get_user_stories_api():
+# ============================================================
+# 43. UPDATE RISK STATUS
+# ============================================================
 
-    analysis = read_json(ANALYSIS_FILE, {})
+@app.route("/api/risks/<risk_id>", methods=["PUT"])
+def update_risk(risk_id):
+
+    data = request.get_json(
+        silent=True
+    ) or {}
+
+    analysis = get_analysis()
+
+    for risk in analysis.get("risks", []):
+
+        if risk.get("id") == risk_id:
+
+            risk.update({
+                key: value
+                for key, value in data.items()
+                if key in [
+                    "status",
+                    "owner",
+                    "mitigation",
+                    "severity"
+                ]
+            })
+
+            analysis["risk_register"] = create_risk_register(
+                analysis["risks"]
+            )
+
+            analysis["risk_summary"] = calculate_risk_summary(
+                analysis["risks"]
+            )
+
+            save_analysis(analysis)
+
+            return jsonify({
+                "success": True,
+                "risk": risk
+            })
 
     return jsonify({
-
-        "success": True,
-
-        "user_stories": analysis.get("user_stories", [])
-
-    })
-
-# ============================================================
-# PART 4: RAG ASSISTANT, REPORTS, EXPORTS AND APP START
-# ============================================================
+        "success": False,
+        "message": "Risk not found."
+    }), 404
 
 
 # ============================================================
-# 1. DOCUMENT RETRIEVAL ENGINE
+# 44. UPDATE BLOCKER STATUS
 # ============================================================
 
-def retrieve_documents(query, top_k=None):
+@app.route("/api/blockers/<blocker_id>", methods=["PUT"])
+def update_blocker(blocker_id):
 
-    chunks = read_json(CHUNKS_FILE, [])
+    data = request.get_json(
+        silent=True
+    ) or {}
 
-    if not chunks:
-        return []
+    analysis = get_analysis()
+
+    for blocker in analysis.get("blockers", []):
+
+        if blocker.get("id") == blocker_id:
+
+            blocker.update({
+                key: value
+                for key, value in data.items()
+                if key in [
+                    "status",
+                    "owner",
+                    "severity"
+                ]
+            })
+
+            save_analysis(analysis)
+
+            return jsonify({
+                "success": True,
+                "blocker": blocker
+            })
+
+    return jsonify({
+        "success": False,
+        "message": "Blocker not found."
+    }), 404
+
+
+# ============================================================
+# 45. UPDATE ACTION ITEM STATUS
+# ============================================================
+
+@app.route("/api/action-items/<action_id>", methods=["PUT"])
+def update_action_item(action_id):
+
+    data = request.get_json(
+        silent=True
+    ) or {}
+
+    analysis = get_analysis()
+
+    for action in analysis.get("action_items", []):
+
+        if action.get("id") == action_id:
+
+            action.update({
+                key: value
+                for key, value in data.items()
+                if key in [
+                    "status",
+                    "owner",
+                    "priority",
+                    "due_date"
+                ]
+            })
+
+            save_analysis(analysis)
+
+            return jsonify({
+                "success": True,
+                "action_item": action
+            })
+
+    return jsonify({
+        "success": False,
+        "message": "Action item not found."
+    }), 404
+
+
+# ============================================================
+# 46. LEXICAL RAG RETRIEVAL
+# ============================================================
+
+def calculate_text_similarity(query, text):
 
     query_words = set(
-        re.findall(r'\b[a-zA-Z0-9]+\b', query.lower())
+        re.findall(
+            r"\b\w+\b",
+            query.lower()
+        )
+    )
+
+    text_words = set(
+        re.findall(
+            r"\b\w+\b",
+            text.lower()
+        )
     )
 
     if not query_words:
-        return []
+        return 0
 
-    scored_chunks = []
+    common = query_words.intersection(
+        text_words
+    )
+
+    return len(common) / len(query_words)
+
+
+def retrieve_documents(query, top_k=5):
+
+    chunks = get_chunks()
+
+    scored = []
 
     for chunk in chunks:
 
-        if not isinstance(chunk, dict):
-            continue
-
-        chunk_text = str(
-            chunk.get("text", "")
+        content = chunk.get(
+            "content",
+            ""
         )
 
-        if not chunk_text:
-            continue
-
-        chunk_words = set(
-            re.findall(
-                r'\b[a-zA-Z0-9]+\b',
-                chunk_text.lower()
-            )
+        score = calculate_text_similarity(
+            query,
+            content
         )
 
-        matched_words = query_words.intersection(chunk_words)
+        if score > 0:
 
-        if not matched_words:
-            continue
+            scored.append({
+                "score": score,
+                "content": content,
+                "filename": chunk.get(
+                    "filename",
+                    ""
+                )
+            })
 
-        score = len(matched_words) / max(
-            len(query_words), 1
-        )
-
-        scored_chunks.append({
-
-            "score": round(score, 4),
-
-            "text": chunk_text,
-
-            "filename": chunk.get(
-                "filename", "Unknown Document"
-            ),
-
-            "chunk_id": chunk.get("id", "")
-
-        })
-
-    scored_chunks.sort(
+    scored.sort(
         key=lambda item: item["score"],
         reverse=True
     )
 
-    # Return all matching chunks if top_k is not specified.
-    if top_k is not None:
-        scored_chunks = scored_chunks[:max(1, int(top_k))]
-
-    return scored_chunks
+    return scored[:top_k]
 
 
 # ============================================================
-# 2. RAG RESPONSE GENERATOR
+# 47. AI ASSISTANT
 # ============================================================
 
-def generate_rag_response(query):
+def generate_ai_answer(question):
 
-    retrieved_chunks = retrieve_documents(query)
+    question = clean_text(question)
 
-    if not retrieved_chunks:
+    if not question:
 
-        return {
+        return "Please enter a question."
 
-            "answer": (
-                "I could not find relevant information "
-                "in the uploaded project documents. "
-                "Please try another question."
-            ),
+    results = retrieve_documents(
+        question,
+        top_k=5
+    )
 
-            "sources": [],
+    if not results:
 
-            "retrieved_chunks": 0
-
-        }
+        return (
+            "I could not find relevant information "
+            "in the uploaded project documents. "
+            "Please upload relevant project documents."
+        )
 
     answer_parts = []
 
-    sources = []
+    for result in results:
 
-    for item in retrieved_chunks:
+        answer_parts.append(
+            result["content"]
+        )
 
-        answer_parts.append(item["text"])
+    answer = "\n\n".join(
+        answer_parts
+    )
 
-        if item["filename"] not in sources:
-            sources.append(item["filename"])
+    return (
+        "Based on the uploaded project documents:\n\n"
+        + answer
+    )
 
-    answer = "\n\n".join(answer_parts)
-
-    return {
-
-        "answer": answer,
-
-        "sources": sources,
-
-        "retrieved_chunks": len(retrieved_chunks)
-
-    }
-
-
-# ============================================================
-# 3. RAG CHAT API
-# ============================================================
 
 @app.route("/api/rag-chat", methods=["POST"])
 def rag_chat_api():
 
-    try:
+    data = request.get_json(
+        silent=True
+    ) or {}
 
-        data = request.get_json(silent=True) or {}
+    question = clean_text(
+        data.get(
+            "question",
+            data.get("message", "")
+        )
+    )
 
-        query = str(
-            data.get("message")
-            or data.get("query")
-            or data.get("question")
-            or ""
-        ).strip()
-
-        if not query:
-
-            return jsonify({
-
-                "success": False,
-
-                "message": "Please enter your question."
-
-            }), 400
-
-        if not os.path.exists(CHUNKS_FILE):
-
-            return jsonify({
-
-                "success": False,
-
-                "message": "Please upload project documents first."
-
-            }), 400
-
-        response = generate_rag_response(query)
+    if not question:
 
         return jsonify({
-
-            "success": True,
-
-            "question": query,
-
-            "answer": response["answer"],
-
-            "sources": response["sources"],
-
-            "retrieved_chunks": response["retrieved_chunks"]
-
-        }), 200
-
-    except Exception as error:
-
-        app.logger.exception("RAG chat failed")
-
-        return jsonify({
-
             "success": False,
-
-            "message": "Unable to process your question.",
-
-            "error": str(error)
-
-        }), 500
-
-
-# ============================================================
-# 4. USER STORY CREATION API
-# ============================================================
-
-@app.route("/api/user-story", methods=["POST"])
-def create_user_story_api():
-
-    try:
-
-        data = request.get_json(silent=True) or {}
-
-        title = str(
-            data.get("title", "")
-        ).strip()
-
-        description = str(
-            data.get("description", "")
-        ).strip()
-
-        if not title and not description:
-
-            return jsonify({
-
-                "success": False,
-
-                "message": "Enter a user story title or description."
-
-            }), 400
-
-        story = {
-
-            "id": f"US-{uuid.uuid4().hex[:8].upper()}",
-
-            "title": title or description[:150],
-
-            "user_story": description or title,
-
-            "description": description or title,
-
-            "acceptance_criteria": data.get(
-                "acceptance_criteria",
-                []
-            ),
-
-            "priority": data.get(
-                "priority",
-                "Medium"
-            ),
-
-            "status": data.get(
-                "status",
-                "Draft"
-            ),
-
-            "created_at": datetime.now().isoformat()
-
-        }
-
-        analysis = read_json(ANALYSIS_FILE, {})
-
-        if not isinstance(analysis, dict):
-            analysis = {}
-
-        stories = analysis.get("user_stories", [])
-
-        if not isinstance(stories, list):
-            stories = []
-
-        stories.append(story)
-
-        analysis["user_stories"] = stories
-
-        analysis.setdefault("statistics", {})
-
-        analysis["statistics"]["total_user_stories"] = len(stories)
-
-        save_json(ANALYSIS_FILE, analysis)
-
-        return jsonify({
-
-            "success": True,
-
-            "message": "User story created successfully.",
-
-            "data": story
-
-        }), 200
-
-    except Exception as error:
-
-        app.logger.exception("User story creation failed")
-
-        return jsonify({
-
-            "success": False,
-
-            "message": "Unable to create user story.",
-
-            "error": str(error)
-
-        }), 500
-
-
-# ============================================================
-# 5. REPORT DATA HELPER
-# ============================================================
-
-def get_report_data():
-
-    analysis = read_json(ANALYSIS_FILE, {})
-
-    if not isinstance(analysis, dict) or not analysis:
-
-        raise ValueError(
-            "Please analyze the project before generating a report."
-        )
-
-    return analysis
-
-
-# ============================================================
-# 6. PDF REPORT GENERATION
-# ============================================================
-
-@app.route("/api/generate-report", methods=["GET", "POST"])
-def generate_pdf_report():
-
-    try:
-
-        analysis = get_report_data()
-
-        if not REPORTLAB_AVAILABLE:
-
-            return jsonify({
-
-                "success": False,
-
-                "message": (
-                    "PDF generation library is unavailable. "
-                    "Install reportlab."
-                )
-
-            }), 500
-
-        from reportlab.lib import colors
-
-        from reportlab.lib.pagesizes import A4
-
-        from reportlab.lib.styles import (
-            getSampleStyleSheet,
-            ParagraphStyle
-        )
-
-        from reportlab.lib.units import inch
-
-        from reportlab.platypus import (
-            SimpleDocTemplate,
-            Paragraph,
-            Spacer,
-            Table,
-            TableStyle,
-            PageBreak
-        )
-
-        buffer = io.BytesIO()
-
-        document = SimpleDocTemplate(
-
-            buffer,
-
-            pagesize=A4,
-
-            rightMargin=35,
-
-            leftMargin=35,
-
-            topMargin=40,
-
-            bottomMargin=40
-
-        )
-
-        styles = getSampleStyleSheet()
-
-        title_style = ParagraphStyle(
-
-            "CustomTitle",
-
-            parent=styles["Title"],
-
-            fontSize=20,
-
-            leading=25,
-
-            textColor=colors.HexColor("#123B65"),
-
-            spaceAfter=15
-
-        )
-
-        heading_style = ParagraphStyle(
-
-            "CustomHeading",
-
-            parent=styles["Heading2"],
-
-            fontSize=13,
-
-            leading=17,
-
-            textColor=colors.HexColor("#1769AA"),
-
-            spaceBefore=12,
-
-            spaceAfter=8
-
-        )
-
-        normal_style = styles["BodyText"]
-
-        story = []
-
-        story.append(
-            Paragraph(
-                "PROJECT RISK ADVISOR",
-                title_style
-            )
-        )
-
-        story.append(
-            Paragraph(
-                "Enterprise Project Intelligence & Risk Management Report",
-                normal_style
-            )
-        )
-
-        story.append(Spacer(1, 15))
-
-        story.append(
-            Paragraph(
-                "Generated: " + datetime.now().strftime(
-                    "%d-%m-%Y %H:%M"
-                ),
-                normal_style
-            )
-        )
-
-        story.append(Spacer(1, 15))
-
-        # ----------------------------------------
-        # PROJECT OVERVIEW
-        # ----------------------------------------
-
-        story.append(
-            Paragraph("1. Project Overview", heading_style)
-        )
-
-        summary = analysis.get("document_summary", {})
-
-        overview_data = [
-
-            ["Metric", "Value"],
-
-            [
-                "Documents",
-                str(summary.get("total_documents", 0))
-            ],
-
-            [
-                "Chunks",
-                str(summary.get("total_chunks", 0))
-            ],
-
-            [
-                "Words",
-                str(summary.get("total_words", 0))
-            ],
-
-            [
-                "Characters",
-                str(summary.get("total_characters", 0))
-            ]
-
-        ]
-
-        overview_table = Table(
-            overview_data,
-            colWidths=[220, 250]
-        )
-
-        overview_table.setStyle(TableStyle([
-
-            ("BACKGROUND", (0, 0), (-1, 0),
-             colors.HexColor("#1769AA")),
-
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-
-            ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
-
-            ("PADDING", (0, 0), (-1, -1), 7),
-
-            ("VALIGN", (0, 0), (-1, -1), "TOP")
-
-        ]))
-
-        story.append(overview_table)
-
-        # ----------------------------------------
-        # HEALTH SCORE
-        # ----------------------------------------
-
-        health = analysis.get("health", {})
-
-        story.append(
-            Paragraph("2. Project Health", heading_style)
-        )
-
-        story.append(
-            Paragraph(
-                "Health Score: "
-                + str(health.get("score", 0))
-                + "/100",
-                normal_style
-            )
-        )
-
-        story.append(
-            Paragraph(
-                "Status: "
-                + str(health.get("status", "Unknown")),
-                normal_style
-            )
-        )
-
-        # ----------------------------------------
-        # PROGRESS
-        # ----------------------------------------
-
-        progress = analysis.get("progress", {})
-
-        story.append(
-            Paragraph("3. Project Progress", heading_style)
-        )
-
-        story.append(
-            Paragraph(
-                "Progress: "
-                + str(progress.get("percentage", 0))
-                + "%",
-                normal_style
-            )
-        )
-
-        # ----------------------------------------
-        # SCOPE
-        # ----------------------------------------
-
-        story.append(
-            Paragraph("4. Project Scope", heading_style)
-        )
-
-        for label, key in [
-
-            ("In Scope", "in_scope"),
-
-            ("Out of Scope", "out_of_scope"),
-
-            ("Deliverables", "deliverables")
-
-        ]:
-
-            story.append(
-                Paragraph(label, styles["Heading3"])
-            )
-
-            items = analysis.get(key, [])
-
-            if not items:
-
-                story.append(
-                    Paragraph("No information identified.", normal_style)
-                )
-
-            for item in items:
-
-                story.append(
-                    Paragraph(
-                        "• " + str(item),
-                        normal_style
-                    )
-                )
-
-        # ----------------------------------------
-        # RISKS
-        # ----------------------------------------
-
-        story.append(
-            Paragraph("5. Risk Register", heading_style)
-        )
-
-        risks = analysis.get("risks", [])
-
-        if risks:
-
-            risk_data = [[
-                "Risk ID",
-                "Description",
-                "Severity",
-                "Status"
-            ]]
-
-            for risk in risks:
-
-                risk_data.append([
-
-                    str(risk.get("id", "")),
-
-                    Paragraph(
-                        str(risk.get("description", "")),
-                        normal_style
-                    ),
-
-                    str(risk.get("severity", "")),
-
-                    str(risk.get("status", ""))
-
-                ])
-
-            risk_table = Table(
-
-                risk_data,
-
-                repeatRows=1,
-
-                colWidths=[65, 240, 70, 70]
-
-            )
-
-            risk_table.setStyle(TableStyle([
-
-                ("BACKGROUND", (0, 0), (-1, 0),
-                 colors.HexColor("#1769AA")),
-
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-
-                ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
-
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-
-                ("PADDING", (0, 0), (-1, -1), 5)
-
-            ]))
-
-            story.append(risk_table)
-
-        else:
-
-            story.append(
-                Paragraph("No risks identified.", normal_style)
-            )
-
-        # ----------------------------------------
-        # BLOCKERS
-        # ----------------------------------------
-
-        story.append(
-            Paragraph("6. Blockers", heading_style)
-        )
-
-        blockers = analysis.get("blockers", [])
-
-        for blocker in blockers:
-
-            story.append(
-                Paragraph(
-                    "• " + str(blocker.get("description", "")),
-                    normal_style
-                )
-            )
-
-        if not blockers:
-
-            story.append(
-                Paragraph("No blockers identified.", normal_style)
-            )
-
-        # ----------------------------------------
-        # ACTION ITEMS
-        # ----------------------------------------
-
-        story.append(
-            Paragraph("7. Action Items", heading_style)
-        )
-
-        actions = analysis.get("actions", [])
-
-        for action in actions:
-
-            story.append(
-                Paragraph(
-                    "• "
-                    + str(action.get("title", ""))
-                    + " | Owner: "
-                    + str(action.get("owner", "Unassigned"))
-                    + " | Status: "
-                    + str(action.get("status", "Pending")),
-                    normal_style
-                )
-            )
-
-        if not actions:
-
-            story.append(
-                Paragraph("No action items identified.", normal_style)
-            )
-
-        # ----------------------------------------
-        # USER STORIES
-        # ----------------------------------------
-
-        story.append(
-            Paragraph("8. User Stories", heading_style)
-        )
-
-        for user_story in analysis.get("user_stories", []):
-
-            story.append(
-                Paragraph(
-                    "• " + str(
-                        user_story.get("user_story", "")
-                    ),
-                    normal_style
-                )
-            )
-
-        # ----------------------------------------
-        # FORECAST
-        # ----------------------------------------
-
-        forecast = analysis.get("forecast", {})
-
-        story.append(
-            Paragraph("9. Project Forecast", heading_style)
-        )
-
-        story.append(
-            Paragraph(
-                "Delivery Status: "
-                + str(
-                    forecast.get("delivery_status", "Unknown")
-                ),
-                normal_style
-            )
-        )
-
-        story.append(
-            Paragraph(
-                str(forecast.get("prediction", "")),
-                normal_style
-            )
-        )
-
-        story.append(
-            Paragraph("Recommendations", styles["Heading3"])
-        )
-
-        for recommendation in forecast.get(
-            "recommendations", []
-        ):
-
-            story.append(
-                Paragraph(
-                    "• " + str(recommendation),
-                    normal_style
-                )
-            )
-
-        document.build(story)
-
-        buffer.seek(0)
-
-        return send_file(
-
-            buffer,
-
-            as_attachment=True,
-
-            download_name="Project_Risk_Advisor_Report.pdf",
-
-            mimetype="application/pdf"
-
-        )
-
-    except Exception as error:
-
-        app.logger.exception("PDF report generation failed")
-
-        return jsonify({
-
-            "success": False,
-
-            "message": "Unable to generate PDF report.",
-
-            "error": str(error)
-
-        }), 500
-
-
-# ============================================================
-# 7. EXCEL REPORT GENERATION
-# ============================================================
-
-@app.route("/api/export-excel", methods=["GET", "POST"])
-def export_excel_report():
-
-    try:
-
-        analysis = get_report_data()
-
-        if not OPENPYXL_AVAILABLE:
-
-            return jsonify({
-
-                "success": False,
-
-                "message": (
-                    "Excel library is unavailable. "
-                    "Install openpyxl."
-                )
-
-            }), 500
-
-        from openpyxl import Workbook
-
-        from openpyxl.styles import (
-            Font,
-            PatternFill,
-            Alignment,
-            Border,
-            Side
-        )
-
-        from openpyxl.utils import get_column_letter
-
-        workbook = Workbook()
-
-        # ----------------------------------------
-        # Dashboard Sheet
-        # ----------------------------------------
-
-        dashboard = workbook.active
-
-        dashboard.title = "Dashboard"
-
-        dashboard.append([
-            "PROJECT RISK ADVISOR"
-        ])
-
-        dashboard.append([
-            "Metric",
-            "Value"
-        ])
-
-        summary = analysis.get("document_summary", {})
-
-        health = analysis.get("health", {})
-
-        progress = analysis.get("progress", {})
-
-        forecast = analysis.get("forecast", {})
-
-        dashboard_rows = [
-
-            [
-                "Total Documents",
-                summary.get("total_documents", 0)
-            ],
-
-            [
-                "Total Chunks",
-                summary.get("total_chunks", 0)
-            ],
-
-            [
-                "Health Score",
-                health.get("score", 0)
-            ],
-
-            [
-                "Health Status",
-                health.get("status", "")
-            ],
-
-            [
-                "Progress",
-                progress.get("percentage", 0)
-            ],
-
-            [
-                "Total Risks",
-                len(analysis.get("risks", []))
-            ],
-
-            [
-                "Total Blockers",
-                len(analysis.get("blockers", []))
-            ],
-
-            [
-                "Total Actions",
-                len(analysis.get("actions", []))
-            ],
-
-            [
-                "Total User Stories",
-                len(analysis.get("user_stories", []))
-            ],
-
-            [
-                "Delivery Forecast",
-                forecast.get("delivery_status", "")
-            ]
-
-        ]
-
-        for row in dashboard_rows:
-            dashboard.append(row)
-
-        # ----------------------------------------
-        # Scope Sheet
-        # ----------------------------------------
-
-        scope_sheet = workbook.create_sheet("Project Scope")
-
-        scope_sheet.append([
-            "Category",
-            "Description"
-        ])
-
-        for item in analysis.get("in_scope", []):
-
-            scope_sheet.append([
-                "In Scope",
-                item
-            ])
-
-        for item in analysis.get("out_of_scope", []):
-
-            scope_sheet.append([
-                "Out of Scope",
-                item
-            ])
-
-        for item in analysis.get("deliverables", []):
-
-            scope_sheet.append([
-                "Deliverable",
-                item
-            ])
-
-        # ----------------------------------------
-        # Risks Sheet
-        # ----------------------------------------
-
-        risk_sheet = workbook.create_sheet("Risk Register")
-
-        risk_sheet.append([
-
-            "Risk ID",
-
-            "Title",
-
-            "Description",
-
-            "Severity",
-
-            "Category",
-
-            "Status",
-
-            "Mitigation"
-
-        ])
-
-        for risk in analysis.get("risks", []):
-
-            risk_sheet.append([
-
-                risk.get("id", ""),
-
-                risk.get("title", ""),
-
-                risk.get("description", ""),
-
-                risk.get("severity", ""),
-
-                risk.get("category", ""),
-
-                risk.get("status", ""),
-
-                risk.get("mitigation", "")
-
-            ])
-
-        # ----------------------------------------
-        # Blockers Sheet
-        # ----------------------------------------
-
-        blocker_sheet = workbook.create_sheet("Blockers")
-
-        blocker_sheet.append([
-
-            "Blocker ID",
-
-            "Title",
-
-            "Description",
-
-            "Severity",
-
-            "Owner",
-
-            "Status",
-
-            "Resolution"
-
-        ])
-
-        for blocker in analysis.get("blockers", []):
-
-            blocker_sheet.append([
-
-                blocker.get("id", ""),
-
-                blocker.get("title", ""),
-
-                blocker.get("description", ""),
-
-                blocker.get("severity", ""),
-
-                blocker.get("owner", ""),
-
-                blocker.get("status", ""),
-
-                blocker.get("resolution", "")
-
-            ])
-
-        # ----------------------------------------
-        # Action Items Sheet
-        # ----------------------------------------
-
-        action_sheet = workbook.create_sheet("Action Items")
-
-        action_sheet.append([
-
-            "Action ID",
-
-            "Title",
-
-            "Description",
-
-            "Owner",
-
-            "Priority",
-
-            "Status",
-
-            "Due Date"
-
-        ])
-
-        for action in analysis.get("actions", []):
-
-            action_sheet.append([
-
-                action.get("id", ""),
-
-                action.get("title", ""),
-
-                action.get("description", ""),
-
-                action.get("owner", ""),
-
-                action.get("priority", ""),
-
-                action.get("status", ""),
-
-                action.get("due_date", "")
-
-            ])
-
-        # ----------------------------------------
-        # User Stories Sheet
-        # ----------------------------------------
-
-        story_sheet = workbook.create_sheet("User Stories")
-
-        story_sheet.append([
-
-            "Story ID",
-
-            "Title",
-
-            "User Story",
-
-            "Description",
-
-            "Acceptance Criteria",
-
-            "Priority",
-
-            "Status"
-
-        ])
-
-        for user_story in analysis.get("user_stories", []):
-
-            criteria = user_story.get(
-                "acceptance_criteria", []
-            )
-
-            story_sheet.append([
-
-                user_story.get("id", ""),
-
-                user_story.get("title", ""),
-
-                user_story.get("user_story", ""),
-
-                user_story.get("description", ""),
-
-                "\n".join(map(str, criteria)),
-
-                user_story.get("priority", ""),
-
-                user_story.get("status", "")
-
-            ])
-
-        # ----------------------------------------
-        # Forecast Sheet
-        # ----------------------------------------
-
-        forecast_sheet = workbook.create_sheet("Forecast")
-
-        forecast_sheet.append([
-            "Metric",
-            "Value"
-        ])
-
-        forecast_sheet.append([
-            "Delivery Status",
-            forecast.get("delivery_status", "")
-        ])
-
-        forecast_sheet.append([
-            "Prediction",
-            forecast.get("prediction", "")
-        ])
-
-        forecast_sheet.append([
-            "Completion Rate",
-            forecast.get("completion_rate", 0)
-        ])
-
-        for recommendation in forecast.get(
-            "recommendations", []
-        ):
-
-            forecast_sheet.append([
-                "Recommendation",
-                recommendation
-            ])
-
-        # ----------------------------------------
-        # Apply Formatting
-        # ----------------------------------------
-
-        header_fill = PatternFill(
-
-            fill_type="solid",
-
-            fgColor="1769AA"
-
-        )
-
-        header_font = Font(
-
-            bold=True,
-
-            color="FFFFFF"
-
-        )
-
-        thin_border = Border(
-
-            bottom=Side(
-                style="thin",
-                color="D9E2F3"
-            )
-
-        )
-
-        for worksheet in workbook.worksheets:
-
-            worksheet.freeze_panes = "A2"
-
-            worksheet.auto_filter.ref = (
-                worksheet.dimensions
-            )
-
-            for cell in worksheet[1]:
-
-                cell.fill = header_fill
-
-                cell.font = header_font
-
-                cell.alignment = Alignment(
-                    vertical="center",
-                    wrap_text=True
-                )
-
-            for row in worksheet.iter_rows():
-
-                for cell in row:
-
-                    cell.alignment = Alignment(
-                        vertical="top",
-                        wrap_text=True
-                    )
-
-                    cell.border = thin_border
-
-            for column_cells in worksheet.columns:
-
-                column_letter = get_column_letter(
-                    column_cells[0].column
-                )
-
-                max_length = 0
-
-                for cell in column_cells:
-
-                    if cell.value is not None:
-
-                        max_length = max(
-                            max_length,
-                            len(str(cell.value))
-                        )
-
-                worksheet.column_dimensions[
-                    column_letter
-                ].width = min(
-                    max(max_length + 3, 15),
-                    60
-                )
-
-        buffer = io.BytesIO()
-
-        workbook.save(buffer)
-
-        buffer.seek(0)
-
-        return send_file(
-
-            buffer,
-
-            as_attachment=True,
-
-            download_name="Project_Risk_Advisor_Report.xlsx",
-
-            mimetype=(
-                "application/vnd.openxmlformats-officedocument."
-                "spreadsheetml.sheet"
-            )
-
-        )
-
-    except Exception as error:
-
-        app.logger.exception("Excel export failed")
-
-        return jsonify({
-
-            "success": False,
-
-            "message": "Unable to export Excel report.",
-
-            "error": str(error)
-
-        }), 500
-
-
-# ============================================================
-# 8. HEALTH CHECK API
-# ============================================================
-
-@app.route("/health", methods=["GET"])
-def health_check():
+            "message": "Please enter a question."
+        }), 400
+
+    answer = generate_ai_answer(
+        question
+    )
+
+    log_activity(
+        "AI Assistant",
+        question[:150]
+    )
 
     return jsonify({
 
         "success": True,
 
-        "application": "Project Risk Advisor",
+        "answer": answer,
 
-        "status": "Running",
+        "response": answer,
 
-        "timestamp": datetime.now().isoformat(),
+        "question": question
+    })
 
-        "chunks_available": len(
-            read_json(CHUNKS_FILE, [])
-        ),
 
-        "analysis_available": bool(
-            read_json(ANALYSIS_FILE, {})
-        )
+@app.route("/ask", methods=["POST"])
+def ask_api():
 
-    }), 200
+    return rag_chat_api()
 
 
 # ============================================================
-# 9. HOME PAGE
+# 48. SESSION API
+# ============================================================
+
+@app.route("/api/session", methods=["GET"])
+def session_api():
+
+    session = load_json(
+        SESSION_FILE,
+        {}
+    )
+
+    return jsonify({
+
+        "success": True,
+
+        "session": session,
+
+        "session_id": session.get(
+            "session_id",
+            ""
+        )
+    })
+
+
+@app.route("/api/session/reset", methods=["POST"])
+def reset_session_api():
+
+    session = start_new_session()
+
+    return jsonify({
+
+        "success": True,
+
+        "message": "New session created.",
+
+        "session": session
+    })
+
+
+# ============================================================
+# 49. ACTIVITY API
+# ============================================================
+
+@app.route("/api/activity", methods=["GET"])
+def activity_api():
+
+    activities = load_json(
+        ACTIVITY_FILE,
+        []
+    )
+
+    return jsonify({
+
+        "success": True,
+
+        "activities": activities
+    })
+
+
+# ============================================================
+# 50. DOCUMENT LIST API
+# ============================================================
+
+@app.route("/api/documents", methods=["GET"])
+def documents_api():
+
+    documents = []
+
+    for file in UPLOAD_FOLDER.iterdir():
+
+        if file.is_file():
+
+            documents.append({
+
+                "filename": file.name,
+
+                "size": file.stat().st_size,
+
+                "extension": file.suffix,
+
+                "uploaded_at": datetime.fromtimestamp(
+                    file.stat().st_mtime
+                ).isoformat()
+            })
+
+    return jsonify({
+
+        "success": True,
+
+        "documents": documents,
+
+        "total_documents": len(documents)
+    })
+
+
+# ============================================================
+# 51. DELETE DOCUMENT API
+# ============================================================
+
+@app.route("/api/documents/<filename>", methods=["DELETE"])
+def delete_document(filename):
+
+    filename = secure_filename(
+        filename
+    )
+
+    file_path = UPLOAD_FOLDER / filename
+
+    if not file_path.exists():
+
+        return jsonify({
+
+            "success": False,
+
+            "message": "Document not found."
+        }), 404
+
+    file_path.unlink()
+
+    chunks = get_chunks()
+
+    chunks = [
+        chunk
+        for chunk in chunks
+        if chunk.get("filename") != filename
+    ]
+
+    save_json(
+        CHUNKS_FILE,
+        chunks
+    )
+
+    analysis = default_analysis()
+
+    save_analysis(analysis)
+
+    log_activity(
+        "Document Deleted",
+        filename
+    )
+
+    session = load_json(
+        SESSION_FILE,
+        {}
+    )
+
+    session["document_count"] = len(
+        unique_items([
+            chunk.get("filename", "")
+            for chunk in chunks
+        ])
+    )
+
+    save_json(
+        SESSION_FILE,
+        session
+    )
+
+    return jsonify({
+
+        "success": True,
+
+        "message": "Document deleted successfully."
+    })
+
+
+# ============================================================
+# 52. RESET ANALYSIS API
+# ============================================================
+
+@app.route("/api/analysis/reset", methods=["POST"])
+def reset_analysis_api():
+
+    save_json(
+        ANALYSIS_FILE,
+        default_analysis()
+    )
+
+    log_activity(
+        "Analysis Reset",
+        "Project analysis reset."
+    )
+
+    return jsonify({
+
+        "success": True,
+
+        "message": "Analysis reset successfully."
+    })
+
+
+# ============================================================
+# 53. PDF EXPORT
+# ============================================================
+
+@app.route("/api/export/pdf", methods=["GET"])
+def export_pdf():
+
+    if not PDF_REPORT_AVAILABLE:
+
+        return jsonify({
+
+            "success": False,
+
+            "message": "Install reportlab to export PDF."
+        }), 500
+
+    analysis = get_analysis()
+
+    if not analysis.get("analysis_available"):
+
+        return jsonify({
+
+            "success": False,
+
+            "message": "Analyze the project before exporting."
+        }), 400
+
+    filename = (
+        "Project_Risk_Report_"
+        + datetime.now().strftime("%Y%m%d_%H%M%S")
+        + ".pdf"
+    )
+
+    output_path = REPORT_FOLDER / filename
+
+    document = SimpleDocTemplate(
+        str(output_path),
+        pagesize=A4
+    )
+
+    styles = getSampleStyleSheet()
+
+    story = []
+
+    story.append(
+        Paragraph(
+            "Enterprise AI Project Risk Advisor",
+            styles["Title"]
+        )
+    )
+
+    story.append(
+        Spacer(1, 15)
+    )
+
+    story.append(
+        Paragraph(
+            "Project: " + escape(
+                str(analysis.get("project_name", ""))
+            ),
+            styles["Heading2"]
+        )
+    )
+
+    story.append(
+        Paragraph(
+            "Generated: " + datetime.now().strftime(
+                "%d-%m-%Y %H:%M"
+            ),
+            styles["Normal"]
+        )
+    )
+
+    story.append(
+        Spacer(1, 15)
+    )
+
+    summary_data = [
+        ["Metric", "Value"],
+
+        ["Health Score", str(
+            analysis.get("health_score")
+        )],
+
+        ["Health Status", str(
+            analysis.get("health_status")
+        )],
+
+        ["Progress", str(
+            analysis.get("progress")
+        ) + "%"],
+
+        ["Total Risks", str(
+            len(analysis.get("risks", []))
+        )],
+
+        ["Total Blockers", str(
+            len(analysis.get("blockers", []))
+        )],
+
+        ["Total Actions", str(
+            len(analysis.get("action_items", []))
+        )]
+    ]
+
+    table = Table(
+        summary_data,
+        colWidths=[200, 200]
+    )
+
+    table.setStyle(
+        TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.darkblue),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+            ("PADDING", (0, 0), (-1, -1), 7)
+        ])
+    )
+
+    story.append(table)
+
+    sections = [
+        ("Project Goals", "goals"),
+        ("Requirements", "requirements"),
+        ("Milestones", "milestones"),
+        ("In Scope", "in_scope"),
+        ("Out of Scope", "out_of_scope"),
+        ("Deliverables", "deliverables")
+    ]
+
+    for title, key in sections:
+
+        story.append(
+            Spacer(1, 15)
+        )
+
+        story.append(
+            Paragraph(
+                title,
+                styles["Heading2"]
+            )
+        )
+
+        items = analysis.get(
+            key,
+            []
+        )
+
+        if not items:
+
+            story.append(
+                Paragraph(
+                    "No information available.",
+                    styles["Normal"]
+                )
+            )
+
+        for item in items:
+
+            story.append(
+                Paragraph(
+                    escape(str(item)),
+                    styles["Normal"]
+                )
+            )
+
+    story.append(
+        Spacer(1, 15)
+    )
+
+    story.append(
+        Paragraph(
+            "Risk Register",
+            styles["Heading2"]
+        )
+    )
+
+    for risk in analysis.get("risks", []):
+
+        risk_text = (
+            f"{risk.get('severity')} - "
+            f"{risk.get('risk')}"
+        )
+
+        story.append(
+            Paragraph(
+                escape(risk_text),
+                styles["Normal"]
+            )
+        )
+
+    document.build(story)
+
+    log_activity(
+        "PDF Export",
+        filename
+    )
+
+    return send_file(
+        output_path,
+        as_attachment=True
+    )
+
+
+# ============================================================
+# 54. EXCEL EXPORT
+# ============================================================
+
+@app.route("/api/export/excel", methods=["GET"])
+def export_excel():
+
+    if not EXCEL_AVAILABLE:
+
+        return jsonify({
+
+            "success": False,
+
+            "message": "Install openpyxl to export Excel."
+        }), 500
+
+    analysis = get_analysis()
+
+    if not analysis.get("analysis_available"):
+
+        return jsonify({
+
+            "success": False,
+
+            "message": "Analyze the project before exporting."
+        }), 400
+
+    workbook = Workbook()
+
+    summary = workbook.active
+
+    summary.title = "Project Summary"
+
+    summary.append([
+        "Metric",
+        "Value"
+    ])
+
+    summary_data = [
+        ["Project Name", analysis.get("project_name")],
+        ["Health Score", analysis.get("health_score")],
+        ["Health Status", analysis.get("health_status")],
+        ["Progress", analysis.get("progress")],
+        ["Scope Completeness", analysis.get("scope_completeness")],
+        ["Risks", len(analysis.get("risks", []))],
+        ["Blockers", len(analysis.get("blockers", []))],
+        ["Action Items", len(analysis.get("action_items", []))]
+    ]
+
+    for row in summary_data:
+        summary.append(row)
+
+    sheets = [
+        ("Scope", [
+            ("Goals", "goals"),
+            ("Requirements", "requirements"),
+            ("Milestones", "milestones"),
+            ("In Scope", "in_scope"),
+            ("Out of Scope", "out_of_scope"),
+            ("Deliverables", "deliverables")
+        ]),
+
+        ("Risks", [
+            ("Risk", "risks")
+        ]),
+
+        ("Blockers", [
+            ("Blocker", "blockers")
+        ]),
+
+        ("Action Items", [
+            ("Action", "action_items")
+        ]),
+
+        ("User Stories", [
+            ("Story", "user_stories")
+        ])
+    ]
+
+    for sheet_name, sections in sheets:
+
+        sheet = workbook.create_sheet(
+            sheet_name
+        )
+
+        for title, key in sections:
+
+            sheet.append([title])
+
+            for item in analysis.get(key, []):
+
+                if isinstance(item, dict):
+
+                    sheet.append([
+                        json.dumps(
+                            item,
+                            ensure_ascii=False
+                        )
+                    ])
+
+                else:
+
+                    sheet.append([str(item)])
+
+    filename = (
+        "Project_Risk_Report_"
+        + datetime.now().strftime("%Y%m%d_%H%M%S")
+        + ".xlsx"
+    )
+
+    output_path = REPORT_FOLDER / filename
+
+    workbook.save(output_path)
+
+    log_activity(
+        "Excel Export",
+        filename
+    )
+
+    return send_file(
+        output_path,
+        as_attachment=True
+    )
+
+
+# ============================================================
+# 55. SYSTEM TESTING API
+# ============================================================
+
+@app.route("/api/system-test", methods=["GET"])
+def system_test_api():
+
+    tests = []
+
+    tests.append({
+        "name": "Flask Application",
+        "status": "PASS"
+    })
+
+    tests.append({
+        "name": "Upload Directory",
+        "status": (
+            "PASS"
+            if UPLOAD_FOLDER.exists()
+            else "FAIL"
+        )
+    })
+
+    tests.append({
+        "name": "Data Directory",
+        "status": (
+            "PASS"
+            if DATA_FOLDER.exists()
+            else "FAIL"
+        )
+    })
+
+    tests.append({
+        "name": "Chunk Storage",
+        "status": (
+            "PASS"
+            if CHUNKS_FILE.exists()
+            else "FAIL"
+        )
+    })
+
+    tests.append({
+        "name": "Analysis Storage",
+        "status": (
+            "PASS"
+            if ANALYSIS_FILE.exists()
+            else "FAIL"
+        )
+    })
+
+    tests.append({
+        "name": "PDF Extraction",
+        "status": (
+            "PASS"
+            if PDF_AVAILABLE
+            else "NOT INSTALLED"
+        )
+    })
+
+    tests.append({
+        "name": "DOCX Extraction",
+        "status": (
+            "PASS"
+            if DOCX_AVAILABLE
+            else "NOT INSTALLED"
+        )
+    })
+
+    tests.append({
+        "name": "Excel Extraction",
+        "status": (
+            "PASS"
+            if EXCEL_AVAILABLE
+            else "NOT INSTALLED"
+        )
+    })
+
+    tests.append({
+        "name": "PPTX Extraction",
+        "status": (
+            "PASS"
+            if PPTX_AVAILABLE
+            else "NOT INSTALLED"
+        )
+    })
+
+    passed = sum(
+        1 for test in tests
+        if test["status"] == "PASS"
+    )
+
+    return jsonify({
+
+        "success": True,
+
+        "total_tests": len(tests),
+
+        "passed": passed,
+
+        "failed": sum(
+            1 for test in tests
+            if test["status"] == "FAIL"
+        ),
+
+        "tests": tests
+    })
+
+
+# ============================================================
+# 56. APPLICATION STATUS API
+# ============================================================
+
+@app.route("/api/status", methods=["GET"])
+def status_api():
+
+    session = load_json(
+        SESSION_FILE,
+        {}
+    )
+
+    return jsonify({
+
+        "success": True,
+
+        "application": "Enterprise AI Project Risk Advisor",
+
+        "status": "Running",
+
+        "session_id": session.get(
+            "session_id",
+            ""
+        ),
+
+        "timestamp": datetime.now().isoformat(),
+
+        "document_count": len(
+            unique_items([
+                chunk.get("filename", "")
+                for chunk in get_chunks()
+            ])
+        )
+    })
+
+
+# ============================================================
+# 57. APP INFORMATION API
+# ============================================================
+
+@app.route("/api/info", methods=["GET"])
+def app_info_api():
+
+    return jsonify({
+
+        "success": True,
+
+        "application": "Enterprise AI Project Risk Advisor",
+
+        "version": "2.0",
+
+        "features": [
+
+            "Document Upload",
+
+            "Project Scope Analysis",
+
+            "In Scope and Out of Scope",
+
+            "Deliverables Extraction",
+
+            "Risk Analysis",
+
+            "Risk Register",
+
+            "Blocker Detection",
+
+            "Action Items",
+
+            "Health Score",
+
+            "Project Forecast",
+
+            "User Stories",
+
+            "RAG AI Assistant",
+
+            "Dashboard",
+
+            "Analytics",
+
+            "PDF Export",
+
+            "Excel Export",
+
+            "Session Management",
+
+            "Activity Log",
+
+            "System Testing"
+        ]
+    })
+
+
+# ============================================================
+# 58. HOME PAGE
 # ============================================================
 
 @app.route("/", methods=["GET"])
 def home():
 
-    return render_template("index.html")
+    return render_template(
+        "index.html"
+    )
 
 
 # ============================================================
-# 10. ERROR HANDLERS
+# 59. ERROR HANDLING
 # ============================================================
+
+@app.errorhandler(404)
+def page_not_found(error):
+
+    return jsonify({
+
+        "success": False,
+
+        "message": "Requested resource not found."
+    }), 404
+
 
 @app.errorhandler(413)
 def file_too_large(error):
@@ -3491,83 +3573,69 @@ def file_too_large(error):
 
         "success": False,
 
-        "message": (
-            "Uploaded file is too large. "
-            "Maximum request size is 500 MB."
-        )
-
+        "message": "Uploaded file exceeds the maximum allowed size."
     }), 413
 
 
-@app.errorhandler(404)
-def not_found(error):
+@app.errorhandler(Exception)
+def handle_exception(error):
 
-    if request.path.startswith("/api/"):
+    logger.exception(
+        "Application error"
+    )
 
-        return jsonify({
+    return jsonify({
 
-            "success": False,
+        "success": False,
 
-            "message": "API endpoint not found."
+        "message": "An internal server error occurred.",
 
-        }), 404
+        "error": str(error) if app.debug else "Internal Server Error"
 
-    return "Page not found", 404
-
-
-@app.errorhandler(500)
-def internal_server_error(error):
-
-    app.logger.exception("Internal server error")
-
-    if request.path.startswith("/api/"):
-
-        return jsonify({
-
-            "success": False,
-
-            "message": "Internal server error."
-
-        }), 500
-
-    return "Internal server error", 500
+    }), 500
 
 
 # ============================================================
-# 11. APPLICATION INITIALIZATION
+# 60. APPLICATION STARTUP
 # ============================================================
 
 if __name__ == "__main__":
 
-    # Archive previous session and start a fresh session.
-    initialize_fresh_session()
-
-    print("\n" + "=" * 60)
-
-    print(" PROJECT RISK ADVISOR")
-
-    print(" Enterprise Project Intelligence Platform")
-
-    print("=" * 60)
-
-    print("Application: Running")
-
-    print("URL: http://127.0.0.1:5000")
-
-    print("Fresh session: Initialized")
-
-    print("=" * 60 + "\n")
-
-    app.run(
-
-        host="127.0.0.1",
-
-        port=5000,
-
-        debug=True,
-
-        use_reloader=False
-
+    debug_mode = (
+        os.environ.get(
+            "FLASK_DEBUG",
+            "False"
+        ).lower() == "true"
     )
 
+    print("=" * 65)
 
+    print(
+        "ENTERPRISE AI PROJECT RISK ADVISOR"
+    )
+
+    print("=" * 65)
+
+    print(
+        "Application: Starting..."
+    )
+
+    print(
+        f"Upload Folder: {UPLOAD_FOLDER}"
+    )
+
+    print(
+        f"Data Folder: {DATA_FOLDER}"
+    )
+
+    print(
+        f"Debug Mode: {debug_mode}"
+    )
+
+    print("=" * 65)
+
+    app.run(
+        host="127.0.0.1",
+        port=5000,
+        debug=debug_mode
+    )
