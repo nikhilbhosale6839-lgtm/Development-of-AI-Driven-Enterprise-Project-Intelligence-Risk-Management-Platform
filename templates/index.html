@@ -2,9 +2,7 @@
 <html lang="en">
 
 <head>
-
     <meta charset="UTF-8">
-
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
     <title>Project Risk Advisor | Enterprise Intelligence Platform</title>
@@ -12,20 +10,21 @@
     <link rel="stylesheet"
           href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
 
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-
     <link rel="stylesheet"
           href="{{ url_for('static', filename='style.css') }}">
 
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 
 <body>
 
 <div class="app-container">
 
-    <!-- SIDEBAR -->
+    <!-- =====================================================
+         SIDEBAR
+    ====================================================== -->
 
-    <aside class="sidebar">
+    <aside class="sidebar" id="sidebar">
 
         <div class="sidebar-brand">
 
@@ -34,117 +33,177 @@
             </div>
 
             <div>
-                <h2>Project Risk</h2>
-                <span>Advisor</span>
+                <h2>ProjectIQ</h2>
+                <span>Risk Advisor</span>
             </div>
 
         </div>
 
-        <div class="sidebar-menu">
+        <nav class="sidebar-menu">
 
             <p class="menu-heading">MAIN MENU</p>
 
-            <a href="#dashboard" class="nav-link active" data-page="dashboard">
+            <a href="#dashboard"
+               class="nav-link active"
+               data-page="dashboard">
                 <i class="fas fa-chart-pie"></i>
                 <span>Dashboard</span>
             </a>
 
-            <a href="#uploadSection" class="nav-link" data-page="uploadSection">
+            <a href="#uploadSection"
+               class="nav-link"
+               data-page="uploadSection">
                 <i class="fas fa-cloud-upload-alt"></i>
                 <span>Document Upload</span>
             </a>
 
-            <a href="#analytics" class="nav-link" data-page="analytics">
+             
+            <a href="#analytics"
+               class="nav-link"
+               data-page="analytics">
                 <i class="fas fa-chart-line"></i>
                 <span>Analytics</span>
             </a>
 
             <p class="menu-heading">PROJECT INTELLIGENCE</p>
 
-            <a href="#scope" class="nav-link" data-page="scope">
+            <a href="#scope"
+               class="nav-link"
+               data-page="scope">
                 <i class="fas fa-bullseye"></i>
-                <span>Scope & Deliverables</span>
+                <span>Project Scope</span>
             </a>
 
-            <a href="#risks" class="nav-link" data-page="risks">
+            <a href="#risks"
+               class="nav-link"
+               data-page="risks">
                 <i class="fas fa-exclamation-triangle"></i>
                 <span>Risk Analysis</span>
             </a>
 
-            <a href="#riskRegister" class="nav-link" data-page="riskRegister">
+            <a href="#riskRegister"
+               class="nav-link"
+               data-page="riskRegister">
                 <i class="fas fa-clipboard-list"></i>
                 <span>Risk Register</span>
             </a>
 
-            <a href="#blockers" class="nav-link" data-page="blockers">
+            <a href="#blockers"
+               class="nav-link"
+               data-page="blockers">
                 <i class="fas fa-ban"></i>
                 <span>Blockers</span>
             </a>
 
-            <a href="#actions" class="nav-link" data-page="actions">
+            <a href="#actions"
+               class="nav-link"
+               data-page="actions">
                 <i class="fas fa-tasks"></i>
                 <span>Action Items</span>
             </a>
 
-            <a href="#forecast" class="nav-link" data-page="forecast">
-                <i class="fas fa-chart-area"></i>
-                <span>Project Forecast</span>
+            <a href="#forecast"
+               class="nav-link"
+               data-page="forecast">
+                <i class="fas fa-calendar-alt"></i>
+                <span>Delivery Forecast</span>
             </a>
 
-            <a href="#userStories" class="nav-link" data-page="userStories">
+            <a href="#userStories"
+               class="nav-link"
+               data-page="userStories">
                 <i class="fas fa-book-open"></i>
                 <span>User Stories</span>
             </a>
 
             <p class="menu-heading">TOOLS</p>
 
-            <a href="#documentation" class="nav-link" data-page="documentation">
+            <a href="#documentation"
+               class="nav-link"
+               data-page="documentation">
                 <i class="fas fa-file-alt"></i>
                 <span>Documentation</span>
             </a>
 
-            <a href="#assistant" class="nav-link" data-page="assistant">
+            <a href="#assistant"
+               class="nav-link"
+               data-page="assistant">
                 <i class="fas fa-robot"></i>
                 <span>AI Assistant</span>
             </a>
 
-            <a href="#systemTesting" class="nav-link" data-page="systemTesting">
+            <a href="#systemTesting"
+               class="nav-link"
+               data-page="systemTesting">
                 <i class="fas fa-vial"></i>
                 <span>System Testing</span>
             </a>
 
-        </div>
+        </nav>
 
         <div class="sidebar-footer">
+            <div class="sidebar-footer-icon">
+                <i class="fas fa-shield-alt"></i>
+            </div>
 
-            <i class="fas fa-shield-alt"></i>
-
-            <span>Enterprise Intelligence Platform</span>
-
+            <div>
+                <strong>Enterprise Platform</strong>
+                <small>AI Project Intelligence</small>
+            </div>
         </div>
 
     </aside>
 
 
-    <!-- MAIN CONTENT -->
+    <!-- =====================================================
+         MAIN CONTENT
+    ====================================================== -->
 
     <main class="main-content">
 
-        <!-- TOP HEADER -->
+        <!-- HEADER -->
 
         <header class="top-header">
 
             <div class="header-left">
 
-                <h2 id="headerHeading">Dashboard</h2>
+                <button id="sidebarToggle"
+                        class="icon-button"
+                        type="button">
+                    <i class="fas fa-bars"></i>
+                </button>
 
-                <p>AI-Driven Project Intelligence & Risk Management</p>
+                <div>
+                    <h2 id="headerHeading">Dashboard</h2>
+                    <p>Enterprise Project Intelligence & Risk Advisor</p>
+                </div>
 
             </div>
 
             <div class="header-right">
 
                 <span id="currentDate"></span>
+
+                <button id="refreshDashboard"
+                        class="icon-button"
+                        type="button"
+                        title="Refresh Dashboard">
+                    <i class="fas fa-sync-alt"></i>
+                </button>
+
+                <button id="exportPdfButton"
+                        class="icon-button"
+                        type="button"
+                        title="Export PDF">
+                    <i class="fas fa-file-pdf"></i>
+                </button>
+
+                <button id="exportExcelButton"
+                        class="icon-button"
+                        type="button"
+                        title="Export Excel">
+                    <i class="fas fa-file-excel"></i>
+                </button>
 
                 <div class="profile-icon">
                     <i class="fas fa-user"></i>
@@ -155,7 +214,9 @@
         </header>
 
 
-        <!-- DASHBOARD PAGE -->
+        <!-- =================================================
+             1. DASHBOARD
+        ================================================== -->
 
         <section id="dashboard" class="page-section active">
 
@@ -163,13 +224,50 @@
 
                 <div>
                     <h1>Project Dashboard</h1>
-                    <p>Monitor your project health, risks and progress.</p>
+                    <p>Monitor your project health and performance.</p>
                 </div>
 
-                <button id="analyzeButton" class="primary-button">
-                    <i class="fas fa-magnifying-glass-chart"></i>
-                    Analyze Project
-                </button>
+                <span class="status-badge" id="analysisStatus">
+                    Waiting for Analysis
+                </span>
+
+            </div>
+
+
+            <!-- PROJECT INFORMATION -->
+
+            <div class="content-card">
+
+                <div class="card-header">
+                    <h3>
+                        <i class="fas fa-project-diagram"></i>
+                        Project Information
+                    </h3>
+                </div>
+
+                <div class="info-grid">
+
+                    <div>
+                        <small>Project Name</small>
+                        <h3 id="projectName">Not Available</h3>
+                    </div>
+
+                    <div>
+                        <small>Session ID</small>
+                        <p id="sessionIdInfo">Not Available</p>
+                    </div>
+
+                    <div>
+                        <small>Documents Uploaded</small>
+                        <h3 id="documentCount">0</h3>
+                    </div>
+
+                    <div>
+                        <small>Last Updated</small>
+                        <p id="lastUpdated">Not Available</p>
+                    </div>
+
+                </div>
 
             </div>
 
@@ -180,14 +278,16 @@
 
                 <div class="stat-card">
 
-                    <div class="stat-icon blue">
+                    <div class="stat-icon">
                         <i class="fas fa-heartbeat"></i>
                     </div>
 
                     <div>
                         <p>Project Health</p>
-                        <h2 id="healthScore">0%</h2>
-                        <span id="healthStatus">Not Analyzed</span>
+                        <h2 id="healthScore">--</h2>
+                        <small id="healthStatus">
+                            No Analysis Available
+                        </small>
                     </div>
 
                 </div>
@@ -195,14 +295,14 @@
 
                 <div class="stat-card">
 
-                    <div class="stat-icon red">
+                    <div class="stat-icon">
                         <i class="fas fa-exclamation-triangle"></i>
                     </div>
 
                     <div>
                         <p>Total Risks</p>
                         <h2 id="riskCount">0</h2>
-                        <span>Identified Risks</span>
+                        <small>Identified Risks</small>
                     </div>
 
                 </div>
@@ -210,14 +310,14 @@
 
                 <div class="stat-card">
 
-                    <div class="stat-icon orange">
+                    <div class="stat-icon">
                         <i class="fas fa-ban"></i>
                     </div>
 
                     <div>
                         <p>Blockers</p>
                         <h2 id="blockerCount">0</h2>
-                        <span>Project Blockers</span>
+                        <small>Project Blockers</small>
                     </div>
 
                 </div>
@@ -225,14 +325,14 @@
 
                 <div class="stat-card">
 
-                    <div class="stat-icon green">
+                    <div class="stat-icon">
                         <i class="fas fa-tasks"></i>
                     </div>
 
                     <div>
                         <p>Action Items</p>
                         <h2 id="actionCount">0</h2>
-                        <span>Project Actions</span>
+                        <small>Pending Activities</small>
                     </div>
 
                 </div>
@@ -240,28 +340,26 @@
             </div>
 
 
-            <!-- PROGRESS -->
+            <!-- PROJECT PROGRESS -->
 
             <div class="content-card">
 
                 <div class="card-header">
-
                     <h3>Project Progress</h3>
 
-                    <span id="progressPercentage">0%</span>
-
+                    <strong id="progressPercentage">0%</strong>
                 </div>
 
                 <div class="progress-track">
-
-                    <div id="progressBar"
-                         class="progress-fill"
+                    <div class="progress-fill"
+                         id="progressBar"
                          style="width:0%">
                     </div>
-
                 </div>
 
-                <p id="progressStatus">Not Started</p>
+                <p id="progressStatus">
+                    Upload documents to analyze project progress.
+                </p>
 
             </div>
 
@@ -272,7 +370,9 @@
 
                 <div class="content-card">
 
-                    <h3>Risk Distribution</h3>
+                    <div class="card-header">
+                        <h3>Risk Distribution</h3>
+                    </div>
 
                     <div class="chart-container">
                         <canvas id="riskChart"></canvas>
@@ -283,7 +383,9 @@
 
                 <div class="content-card">
 
-                    <h3>Project Health Overview</h3>
+                    <div class="card-header">
+                        <h3>Project Health</h3>
+                    </div>
 
                     <div class="chart-container">
                         <canvas id="healthChart"></canvas>
@@ -300,58 +402,51 @@
 
                 <div class="content-card">
 
-                    <h3>
-                        <i class="fas fa-bullseye"></i>
-                        In Scope
-                    </h3>
+                    <h3>In-Scope</h3>
 
-                    <pre id="dashboardInScope">No scope identified.</pre>
-
-                </div>
-
-
-                <div class="content-card">
-
-                    <h3>
-                        <i class="fas fa-ban"></i>
-                        Out of Scope
-                    </h3>
-
-                    <pre id="dashboardOutOfScope">No out-of-scope items.</pre>
+                    <ul id="dashboardInScope">
+                        <li>No data available</li>
+                    </ul>
 
                 </div>
 
 
                 <div class="content-card">
 
-                    <h3>
-                        <i class="fas fa-box"></i>
-                        Deliverables
-                    </h3>
+                    <h3>Out-of-Scope</h3>
 
-                    <pre id="dashboardDeliverables">No deliverables identified.</pre>
+                    <ul id="dashboardOutOfScope">
+                        <li>No data available</li>
+                    </ul>
+
+                </div>
+
+
+                <div class="content-card">
+
+                    <h3>Deliverables</h3>
+
+                    <ul id="dashboardDeliverables">
+                        <li>No data available</li>
+                    </ul>
 
                 </div>
 
             </div>
 
 
-            <!-- SYSTEM INFORMATION -->
+            <!-- ACTIVITY -->
 
             <div class="content-card">
 
-                <h3>Project Information</h3>
+                <div class="card-header">
+                    <h3>Recent Activity</h3>
+                </div>
 
-                <div class="info-grid">
-
-                    <p>Session ID: <strong id="sessionId">-</strong></p>
-
-                    <p>Documents: <strong id="documentCount">0</strong></p>
-
-                    <p>Analysis Status: <strong id="analysisStatus">Waiting</strong></p>
-
-                    <p>Last Updated: <strong id="lastUpdated">-</strong></p>
-
+                <div id="recentActivity">
+                    <p class="empty-state">
+                        No recent activity available.
+                    </p>
                 </div>
 
             </div>
@@ -359,82 +454,217 @@
         </section>
 
 
-        <!-- DOCUMENT UPLOAD -->
+        <!-- =================================================
+             2. DOCUMENT UPLOAD
+        ================================================== -->
 
-        <section id="uploadSection" class="page-section">
+        <!-- ======================================================
+     DOCUMENT UPLOAD SECTION
+====================================================== -->
 
-            <div class="page-heading">
+<section id="uploadSection" class="page-section">
 
-                <div>
-                    <h1>Document Upload</h1>
-                    <p>Upload project documents for AI analysis.</p>
-                </div>
+    <div class="page-heading">
 
-            </div>
+        <div>
+            <h2>Document Upload</h2>
+
+            <p>
+                Upload project documents for AI-powered
+                project intelligence and risk analysis.
+            </p>
+        </div>
+
+    </div>
 
 
-            <div class="content-card upload-card">
+    <!-- UPLOAD CARD -->
 
-                <div class="upload-icon">
-                    <i class="fas fa-cloud-upload-alt"></i>
-                </div>
+    <div class="content-card upload-card">
 
-                <h2>Upload Project Documents</h2>
+        <div class="upload-icon">
 
-                <p>
-                    Upload PDF, DOCX, TXT, CSV, XLSX, PPTX or Markdown files.
+            <i class="fas fa-cloud-upload-alt"></i>
+
+        </div>
+
+        <h3>Upload Project Documents</h3>
+
+        <p>
+            Select documents directly from your computer.
+        </p>
+
+
+        <!-- UPLOAD FORM -->
+
+        <form id="uploadForm" enctype="multipart/form-data">
+
+
+            <!-- FILE INPUT -->
+
+            <div class="file-selection-area">
+
+                <label for="fileInput" class="primary-button">
+
+                    <i class="fas fa-folder-open"></i>
+
+                    Choose Documents
+
+                </label>
+
+
+                <input
+                    type="file"
+                    id="fileInput"
+                    name="files"
+                    multiple
+                    hidden
+                    accept=".pdf,.docx,.txt,.md,.csv,.xlsx,.pptx"
+                >
+
+                <p class="upload-hint">
+
+                    Supported formats:
+                    PDF, DOCX, TXT, MD, CSV, XLSX, PPTX
+
                 </p>
 
-                <form id="uploadForm">
+                <p class="upload-hint">
 
-                    <input
-                        type="file"
-                        id="fileInput"
-                        name="files"
-                        multiple
-                        accept=".pdf,.docx,.txt,.md,.csv,.xlsx,.pptx"
-                    >
+                    Maximum 10 documents per upload.
 
-                    <div id="selectedFiles"></div>
-
-                    <button type="submit" class="primary-button">
-                        <i class="fas fa-upload"></i>
-                        Upload Documents
-                    </button>
-
-                </form>
-
-                <p id="uploadStatus"></p>
+                </p>
 
             </div>
 
 
-            <div class="content-card">
+            <!-- SELECTED FILES -->
 
-                <h3>Uploaded Documents</h3>
+            <div class="selected-files-container">
 
-                <div id="uploadedFiles">
+                <h4>Selected Documents</h4>
 
-                    <p>No documents uploaded yet.</p>
+                <div id="selectedFiles">
+
+                    <p class="empty-state">
+                        No documents selected.
+                    </p>
 
                 </div>
 
             </div>
 
-        </section>
+
+            <!-- UPLOAD BUTTON -->
+
+            <div class="upload-actions">
+
+                <button
+                    type="submit"
+                    id="uploadButton"
+                    class="primary-button">
+
+                    <i class="fas fa-upload"></i>
+
+                    Upload Documents
+
+                </button>
+
+            </div>
 
 
-        <!-- ANALYTICS -->
+            <!-- UPLOAD STATUS -->
+
+            <div
+                id="uploadStatus"
+                class="status-message"
+                role="status"
+                aria-live="polite">
+
+            </div>
+
+
+        </form>
+
+    </div>
+
+
+    <!-- UPLOADED DOCUMENTS -->
+
+    <div class="content-card">
+
+        <div class="card-header">
+
+            <h3>
+                <i class="fas fa-file-alt"></i>
+                Uploaded Documents
+            </h3>
+
+            <span id="uploadedDocumentCount" class="badge">
+                0
+            </span>
+
+        </div>
+
+
+        <div
+            id="uploadedFiles"
+            class="uploaded-files-container">
+
+            <div class="empty-state">
+
+                <i class="fas fa-folder-open"></i>
+
+                <p>No documents uploaded yet.</p>
+
+            </div>
+
+        </div>
+
+    </div>
+
+
+    <!-- ANALYZE PROJECT -->
+
+    <div
+        id="analyzeButtonContainer"
+        class="content-card">
+
+        <h3>Project Analysis</h3>
+
+        <p>
+            Analyze the uploaded documents to extract
+            project scope, deliverables, risks and blockers.
+        </p>
+
+        <button
+            type="button"
+            id="analyzeButton"
+            class="primary-button">
+
+            <i class="fas fa-brain"></i>
+
+            Analyze Project
+
+        </button>
+
+    </div>
+
+</section>
+
+
+
+        <!-- =================================================
+             3. ANALYTICS
+        ================================================== -->
 
         <section id="analytics" class="page-section">
 
             <div class="page-heading">
-
                 <div>
                     <h1>Project Analytics</h1>
-                    <p>Project performance and analytical insights.</p>
+                    <p>Detailed project performance and risk analytics.</p>
                 </div>
-
             </div>
 
 
@@ -443,7 +673,7 @@
                 <div class="stat-card">
                     <div>
                         <p>Health Score</p>
-                        <h2 id="analyticsHealthScore">0%</h2>
+                        <h2 id="analyticsHealthScore">--</h2>
                     </div>
                 </div>
 
@@ -463,7 +693,7 @@
 
                 <div class="stat-card">
                     <div>
-                        <p>Actions</p>
+                        <p>Action Items</p>
                         <h2 id="analyticsActionCount">0</h2>
                     </div>
                 </div>
@@ -499,62 +729,88 @@
         </section>
 
 
-        <!-- SCOPE AND DELIVERABLES -->
+        <!-- =================================================
+             4. PROJECT SCOPE
+        ================================================== -->
 
         <section id="scope" class="page-section">
 
             <div class="page-heading">
-
                 <div>
-                    <h1>Scope & Deliverables</h1>
-                    <p>AI extracted project scope and deliverables.</p>
+                    <h1>Project Scope & Deliverables</h1>
+                    <p>Understand project boundaries and expected outcomes.</p>
+                </div>
+            </div>
+
+
+            <div class="content-card">
+
+                <div class="card-header">
+                    <h3>Project Overview</h3>
+                </div>
+
+                <h2 id="scopeProjectName">Project Name Not Available</h2>
+
+                <p>
+                    Scope Completeness:
+                    <strong id="scopeCompleteness">0%</strong>
+                </p>
+
+                <div class="stats-grid">
+
+                    <div class="stat-card">
+                        <div>
+                            <p>Goals</p>
+                            <h2 id="scopeGoalCount">0</h2>
+                        </div>
+                    </div>
+
+                    <div class="stat-card">
+                        <div>
+                            <p>Requirements</p>
+                            <h2 id="scopeRequirementCount">0</h2>
+                        </div>
+                    </div>
+
+                    <div class="stat-card">
+                        <div>
+                            <p>Milestones</p>
+                            <h2 id="scopeMilestoneCount">0</h2>
+                        </div>
+                    </div>
+
                 </div>
 
             </div>
 
 
-            <div class="three-column-grid">
+            <div class="two-column-grid">
 
                 <div class="content-card">
 
-                    <h3>In Scope</h3>
+                    <h3>
+                        <i class="fas fa-check-circle"></i>
+                        In-Scope
+                    </h3>
 
-                    <pre id="scopeInScope">No scope information available.</pre>
+                    <ul id="scopeInScope">
+                        <li>No scope identified.</li>
+                    </ul>
 
                 </div>
 
 
                 <div class="content-card">
 
-                    <h3>Out of Scope</h3>
+                    <h3>
+                        <i class="fas fa-times-circle"></i>
+                        Out-of-Scope
+                    </h3>
 
-                    <pre id="scopeOutOfScope">No out-of-scope information available.</pre>
+                    <ul id="scopeOutOfScope">
+                        <li>No exclusions identified.</li>
+                    </ul>
 
-                </div>
-
-
-                <div class="content-card">
-
-                    <h3>Deliverables</h3>
-
-                    <pre id="scopeDeliverables">No deliverables available.</pre>
-
-                </div>
-
-            </div>
-
-        </section>
-
-
-        <!-- RISK ANALYSIS -->
-
-        <section id="risks" class="page-section">
-
-            <div class="page-heading">
-
-                <div>
-                    <h1>Risk Analysis</h1>
-                    <p>Identified project risks and mitigation plans.</p>
                 </div>
 
             </div>
@@ -562,27 +818,93 @@
 
             <div class="content-card">
 
+                <h3>
+                    <i class="fas fa-box"></i>
+                    Project Deliverables
+                </h3>
+
+                <ul id="scopeDeliverables">
+                    <li>No deliverables identified.</li>
+                </ul>
+
+            </div>
+
+
+            <div class="content-card">
+
+                <h3>Project Goals</h3>
+
+                <ul id="scopeGoals">
+                    <li>No goals available.</li>
+                </ul>
+
+            </div>
+
+
+            <div class="content-card">
+
+                <h3>Project Requirements</h3>
+
+                <ul id="scopeRequirements">
+                    <li>No requirements available.</li>
+                </ul>
+
+            </div>
+
+
+            <div class="content-card">
+
+                <h3>Project Milestones</h3>
+
+                <ul id="scopeMilestones">
+                    <li>No milestones available.</li>
+                </ul>
+
+            </div>
+
+        </section>
+
+
+        <!-- =================================================
+             5. RISK ANALYSIS
+        ================================================== -->
+
+        <section id="risks" class="page-section">
+
+            <div class="page-heading">
+                <div>
+                    <h1>Risk Analysis</h1>
+                    <p>Identify and monitor potential project risks.</p>
+                </div>
+            </div>
+
+
+            <div class="content-card">
+
+                <div class="card-header">
+                    <h3>Identified Project Risks</h3>
+                </div>
+
                 <div class="table-responsive">
 
                     <table>
 
                         <thead>
-
                             <tr>
-                                <th>ID</th>
-                                <th>Risk Title</th>
-                                <th>Description</th>
+                                <th>#</th>
+                                <th>Risk Description</th>
+                                <th>Category</th>
                                 <th>Severity</th>
-                                <th>Status</th>
                                 <th>Mitigation</th>
                             </tr>
-
                         </thead>
 
                         <tbody id="riskTableBody">
 
                             <tr>
-                                <td colspan="6">No risks identified yet.</td>
+                                <td colspan="5">
+                                    No risks available.
+                                </td>
                             </tr>
 
                         </tbody>
@@ -596,17 +918,17 @@
         </section>
 
 
-        <!-- RISK REGISTER -->
+        <!-- =================================================
+             6. RISK REGISTER
+        ================================================== -->
 
         <section id="riskRegister" class="page-section">
 
             <div class="page-heading">
-
                 <div>
                     <h1>Risk Register</h1>
-                    <p>Complete project risk tracking information.</p>
+                    <p>Track risk ownership, severity and status.</p>
                 </div>
-
             </div>
 
 
@@ -617,22 +939,21 @@
                     <table>
 
                         <thead>
-
                             <tr>
                                 <th>Risk ID</th>
-                                <th>Title</th>
-                                <th>Category</th>
+                                <th>Description</th>
                                 <th>Severity</th>
+                                <th>Owner</th>
                                 <th>Status</th>
-                                <th>Mitigation</th>
                             </tr>
-
                         </thead>
 
                         <tbody id="riskRegisterBody">
 
                             <tr>
-                                <td colspan="6">No risk records available.</td>
+                                <td colspan="5">
+                                    No risk register data available.
+                                </td>
                             </tr>
 
                         </tbody>
@@ -646,17 +967,17 @@
         </section>
 
 
-        <!-- BLOCKERS -->
+        <!-- =================================================
+             7. BLOCKERS
+        ================================================== -->
 
         <section id="blockers" class="page-section">
 
             <div class="page-heading">
-
                 <div>
                     <h1>Project Blockers</h1>
-                    <p>Identify and track project delivery blockers.</p>
+                    <p>Identify issues affecting project execution.</p>
                 </div>
-
             </div>
 
 
@@ -667,23 +988,21 @@
                     <table>
 
                         <thead>
-
                             <tr>
-                                <th>ID</th>
-                                <th>Blocker</th>
-                                <th>Description</th>
-                                <th>Severity</th>
-                                <th>Owner</th>
+                                <th>#</th>
+                                <th>Blocker Description</th>
+                                <th>Impact</th>
+                                <th>Priority</th>
                                 <th>Status</th>
-                                <th>Resolution</th>
                             </tr>
-
                         </thead>
 
                         <tbody id="blockerTableBody">
 
                             <tr>
-                                <td colspan="7">No blockers identified.</td>
+                                <td colspan="5">
+                                    No blockers available.
+                                </td>
                             </tr>
 
                         </tbody>
@@ -697,17 +1016,17 @@
         </section>
 
 
-        <!-- ACTION ITEMS -->
+        <!-- =================================================
+             8. ACTION ITEMS
+        ================================================== -->
 
         <section id="actions" class="page-section">
 
             <div class="page-heading">
-
                 <div>
                     <h1>Action Items</h1>
-                    <p>Track project activities and responsibilities.</p>
+                    <p>Manage project tasks and recommended actions.</p>
                 </div>
-
             </div>
 
 
@@ -718,23 +1037,21 @@
                     <table>
 
                         <thead>
-
                             <tr>
-                                <th>ID</th>
-                                <th>Action</th>
-                                <th>Description</th>
-                                <th>Owner</th>
+                                <th>#</th>
+                                <th>Action Description</th>
                                 <th>Priority</th>
+                                <th>Owner</th>
                                 <th>Status</th>
-                                <th>Due Date</th>
                             </tr>
-
                         </thead>
 
                         <tbody id="actionTableBody">
 
                             <tr>
-                                <td colspan="7">No action items available.</td>
+                                <td colspan="5">
+                                    No action items available.
+                                </td>
                             </tr>
 
                         </tbody>
@@ -748,17 +1065,17 @@
         </section>
 
 
-        <!-- PROJECT FORECAST -->
+        <!-- =================================================
+             9. DELIVERY FORECAST
+        ================================================== -->
 
         <section id="forecast" class="page-section">
 
             <div class="page-heading">
-
                 <div>
-                    <h1>Project Forecast</h1>
-                    <p>Project completion and delivery outlook.</p>
+                    <h1>Delivery Forecast</h1>
+                    <p>Analyze project delivery predictions and delays.</p>
                 </div>
-
             </div>
 
 
@@ -766,15 +1083,15 @@
 
                 <div class="stat-card">
                     <div>
-                        <p>Delivery Status</p>
+                        <p>Forecast Status</p>
                         <h2 id="forecastStatus">Not Available</h2>
                     </div>
                 </div>
 
                 <div class="stat-card">
                     <div>
-                        <p>Completion Rate</p>
-                        <h2 id="forecastCompletion">0%</h2>
+                        <p>Expected Completion</p>
+                        <h2 id="forecastCompletion">--</h2>
                     </div>
                 </div>
 
@@ -797,27 +1114,30 @@
 
             <div class="content-card">
 
-                <h3>Project Prediction</h3>
+                <h3>Forecast Prediction</h3>
 
-                <p id="forecastPrediction">
-                    No prediction available.
-                </p>
+                <div id="forecastPrediction">
+                    No forecast available.
+                </div>
 
             </div>
 
 
-            <div class="content-card">
+            <div class="three-column-grid">
 
-                <h3>Risk and Blocker Overview</h3>
+                <div class="content-card">
+                    <h3>High Risks</h3>
+                    <h2 id="forecastHighRisks">0</h2>
+                </div>
 
-                <div class="info-grid">
+                <div class="content-card">
+                    <h3>Medium Risks</h3>
+                    <h2 id="forecastMediumRisks">0</h2>
+                </div>
 
-                    <p>High Risks: <strong id="forecastHighRisks">0</strong></p>
-
-                    <p>Medium Risks: <strong id="forecastMediumRisks">0</strong></p>
-
-                    <p>Blockers: <strong id="forecastBlockers">0</strong></p>
-
+                <div class="content-card">
+                    <h3>Blockers</h3>
+                    <h2 id="forecastBlockers">0</h2>
                 </div>
 
             </div>
@@ -836,27 +1156,26 @@
 
             <div class="content-card">
 
-                <h3>Pending Actions</h3>
+                <h3>Forecast Details</h3>
 
                 <div class="table-responsive">
 
                     <table>
 
                         <thead>
-
                             <tr>
-                                <th>ID</th>
-                                <th>Action</th>
-                                <th>Owner</th>
+                                <th>Milestone</th>
+                                <th>Expected Date</th>
                                 <th>Status</th>
                             </tr>
-
                         </thead>
 
                         <tbody id="forecastTableBody">
 
                             <tr>
-                                <td colspan="4">No pending actions.</td>
+                                <td colspan="3">
+                                    No forecast details available.
+                                </td>
                             </tr>
 
                         </tbody>
@@ -870,36 +1189,42 @@
         </section>
 
 
-        <!-- USER STORIES -->
+        <!-- =================================================
+             10. USER STORIES
+        ================================================== -->
 
         <section id="userStories" class="page-section">
 
             <div class="page-heading">
-
                 <div>
-                    <h1>User Story Generation</h1>
+                    <h1>User Story Generator</h1>
                     <p>Generate user stories from project requirements.</p>
                 </div>
-
             </div>
 
 
             <div class="content-card">
 
-                <h3>Enter Project Requirement</h3>
+                <form id="userStoryForm">
 
-                <textarea
-                    id="requirementInput"
-                    rows="5"
-                    placeholder="Enter your project requirement here..."
-                ></textarea>
+                    <label for="requirementInput">
+                        Enter Project Requirement
+                    </label>
 
-                <button id="generateStoryButton" class="primary-button">
-                    <i class="fas fa-magic"></i>
-                    Generate User Story
-                </button>
+                    <textarea id="requirementInput"
+                              rows="5"
+                              placeholder="Enter your project requirement here..."></textarea>
 
-                <p id="storyStatus"></p>
+                    <button id="generateStoryButton"
+                            class="primary-button"
+                            type="submit">
+                        <i class="fas fa-magic"></i>
+                        Generate User Story
+                    </button>
+
+                </form>
+
+                <div id="storyStatus"></div>
 
             </div>
 
@@ -909,24 +1234,29 @@
                 <h3>Generated User Story</h3>
 
                 <div id="userStoryOutput">
-                    Your generated user story will appear here.
+                    No user story generated yet.
                 </div>
-
-                <h3>Acceptance Criteria</h3>
-
-                <ul id="acceptanceCriteria">
-                    <li>Acceptance criteria will appear here.</li>
-                </ul>
 
             </div>
 
 
             <div class="content-card">
 
-                <h3>Generated User Stories</h3>
+                <h3>Acceptance Criteria</h3>
+
+                <div id="acceptanceCriteria">
+                    No acceptance criteria available.
+                </div>
+
+            </div>
+
+
+            <div class="content-card">
+
+                <h3>Saved User Stories</h3>
 
                 <div id="userStoriesList">
-                    <p>No user stories generated yet.</p>
+                    No saved user stories available.
                 </div>
 
             </div>
@@ -934,30 +1264,41 @@
         </section>
 
 
-        <!-- DOCUMENTATION -->
+        <!-- =================================================
+             11. DOCUMENTATION
+        ================================================== -->
 
         <section id="documentation" class="page-section">
 
             <div class="page-heading">
-
                 <div>
                     <h1>Project Documentation</h1>
-                    <p>Consolidated project intelligence documentation.</p>
+                    <p>View and export project analysis documentation.</p>
                 </div>
+            </div>
 
-                <div>
 
-                    <button id="exportPdf" class="primary-button">
-                        <i class="fas fa-file-pdf"></i>
-                        Export PDF
-                    </button>
+            <div class="content-card">
 
-                    <button id="exportExcel" class="primary-button">
-                        <i class="fas fa-file-excel"></i>
-                        Export Excel
-                    </button>
+                <h3>Export Reports</h3>
 
-                </div>
+                <p>
+                    Generate downloadable project reports.
+                </p>
+
+                <button id="exportPdf"
+                        class="primary-button"
+                        type="button">
+                    <i class="fas fa-file-pdf"></i>
+                    Export PDF Report
+                </button>
+
+                <button id="exportExcel"
+                        class="primary-button"
+                        type="button">
+                    <i class="fas fa-file-excel"></i>
+                    Export Excel Report
+                </button>
 
             </div>
 
@@ -966,44 +1307,33 @@
 
                 <h3>Project Summary</h3>
 
-                <p id="documentationSummary">
-                    Project summary will appear here after analysis.
-                </p>
+                <div id="documentationSummary">
+                    No documentation available.
+                </div>
 
             </div>
 
 
-            <div class="three-column-grid">
+            <div class="two-column-grid">
 
                 <div class="content-card">
 
-                    <h3>In Scope</h3>
+                    <h3>In-Scope</h3>
 
-                    <pre id="documentationInScope">
-No scope information available.
-                    </pre>
+                    <div id="documentationInScope">
+                        No data available.
+                    </div>
 
                 </div>
 
 
                 <div class="content-card">
 
-                    <h3>Out of Scope</h3>
+                    <h3>Out-of-Scope</h3>
 
-                    <pre id="documentationOutOfScope">
-No out-of-scope information available.
-                    </pre>
-
-                </div>
-
-
-                <div class="content-card">
-
-                    <h3>Deliverables</h3>
-
-                    <pre id="documentationDeliverables">
-No deliverables available.
-                    </pre>
+                    <div id="documentationOutOfScope">
+                        No data available.
+                    </div>
 
                 </div>
 
@@ -1012,16 +1342,30 @@ No deliverables available.
 
             <div class="content-card">
 
-                <h3>Documentation Statistics</h3>
+                <h3>Deliverables</h3>
 
-                <div class="info-grid">
+                <div id="documentationDeliverables">
+                    No deliverables available.
+                </div>
 
-                    <p>Risks: <strong id="documentationRiskCount">0</strong></p>
+            </div>
 
-                    <p>Blockers: <strong id="documentationBlockerCount">0</strong></p>
 
-                    <p>Actions: <strong id="documentationActionCount">0</strong></p>
+            <div class="three-column-grid">
 
+                <div class="content-card">
+                    <h3>Total Risks</h3>
+                    <h2 id="documentationRiskCount">0</h2>
+                </div>
+
+                <div class="content-card">
+                    <h3>Total Blockers</h3>
+                    <h2 id="documentationBlockerCount">0</h2>
+                </div>
+
+                <div class="content-card">
+                    <h3>Action Items</h3>
+                    <h2 id="documentationActionCount">0</h2>
                 </div>
 
             </div>
@@ -1029,7 +1373,9 @@ No deliverables available.
         </section>
 
 
-        <!-- AI ASSISTANT -->
+        <!-- =================================================
+             12. AI ASSISTANT
+        ================================================== -->
 
         <section id="assistant" class="page-section">
 
@@ -1037,7 +1383,9 @@ No deliverables available.
 
                 <div>
                     <h1>AI Project Assistant</h1>
-                    <p>Ask questions about your uploaded project documents.</p>
+                    <p>
+                        Ask questions about uploaded project documents.
+                    </p>
                 </div>
 
             </div>
@@ -1052,11 +1400,8 @@ No deliverables available.
                     </div>
 
                     <div>
-
-                        <h3>Project Risk Advisor Assistant</h3>
-
-                        <span>Project Document Assistant</span>
-
+                        <h3>Project Intelligence Assistant</h3>
+                        <small>Document-grounded assistant</small>
                     </div>
 
                 </div>
@@ -1064,48 +1409,41 @@ No deliverables available.
 
                 <div class="suggestion-container">
 
-                    <button
-                        type="button"
-                        class="suggestion-button"
-                        data-question="What are the project deliverables?"
-                    >
+                    <button class="suggestion-button"
+                            type="button"
+                            data-question="What is the project scope?">
+                        What is the project scope?
+                    </button>
+
+                    <button class="suggestion-button"
+                            type="button"
+                            data-question="What are the major project risks?">
+                        Major Project Risks
+                    </button>
+
+                    <button class="suggestion-button"
+                            type="button"
+                            data-question="What are the project deliverables?">
                         Project Deliverables
                     </button>
 
-                    <button
-                        type="button"
-                        class="suggestion-button"
-                        data-question="What are the major project risks?"
-                    >
-                        Major Risks
-                    </button>
-
-                    <button
-                        type="button"
-                        class="suggestion-button"
-                        data-question="What are the project blockers?"
-                    >
+                    <button class="suggestion-button"
+                            type="button"
+                            data-question="What are the project blockers?">
                         Project Blockers
-                    </button>
-
-                    <button
-                        type="button"
-                        class="suggestion-button"
-                        data-question="Summarize the project scope."
-                    >
-                        Project Scope
                     </button>
 
                 </div>
 
 
-                <div id="chatMessages" class="chat-messages">
+                <div id="chatMessages"
+                     class="chat-messages">
 
                     <div class="chat-message assistant">
 
                         <div class="message-content">
-                            Hello! I am your Project Risk Advisor Assistant.
-                            Ask me anything about your uploaded project documents.
+                            Hello! Upload your project documents and ask
+                            me questions about your project.
                         </div>
 
                     </div>
@@ -1113,30 +1451,33 @@ No deliverables available.
                 </div>
 
 
-                <form id="chatForm" class="chat-input-area">
+                <div id="chatStatus"></div>
 
-                    <input
-                        type="text"
-                        id="questionInput"
-                        placeholder="Ask something about your project..."
-                        autocomplete="off"
-                    >
 
-                    <button type="submit" class="primary-button">
+                <form id="chatForm"
+                      class="chat-input-area">
+
+                    <input type="text"
+                           id="questionInput"
+                           placeholder="Ask something about your project..."
+                           autocomplete="off">
+
+                    <button type="submit"
+                            class="primary-button">
                         <i class="fas fa-paper-plane"></i>
                         Send
                     </button>
 
                 </form>
 
-                <p id="chatStatus"></p>
-
             </div>
 
         </section>
 
 
-        <!-- SYSTEM TESTING -->
+        <!-- =================================================
+             13. SYSTEM TESTING
+        ================================================== -->
 
         <section id="systemTesting" class="page-section">
 
@@ -1144,7 +1485,7 @@ No deliverables available.
 
                 <div>
                     <h1>System Testing</h1>
-                    <p>Check application and backend health.</p>
+                    <p>Check application services and API status.</p>
                 </div>
 
             </div>
@@ -1152,39 +1493,42 @@ No deliverables available.
 
             <div class="content-card">
 
-                <h3>Application Health Check</h3>
+                <h3>Application System Test</h3>
 
                 <p>
-                    Execute a health check to verify the Flask backend.
+                    Run system tests to verify application functionality.
                 </p>
 
-                <button id="runSystemTest" class="primary-button">
+                <button id="runSystemTest"
+                        class="primary-button"
+                        type="button">
 
                     <i class="fas fa-play"></i>
-
                     Run System Test
 
                 </button>
 
-                <pre id="systemTestStatus">
-System test has not been executed.
-                </pre>
+                <div id="systemTestStatus"></div>
 
             </div>
 
         </section>
 
 
-        <!-- FOOTER -->
+        <!-- =================================================
+             FOOTER
+        ================================================== -->
 
         <footer class="main-footer">
 
             <p>
-                Project Risk Advisor |
-                AI-Driven Enterprise Project Intelligence Platform
+                © 2026 ProjectIQ | AI-Driven Enterprise Project
+                Intelligence & Risk Management Platform
             </p>
 
-            <span>Powered by Flask & Python</span>
+            <p>
+                Powered by Flask & AI-Based Document Intelligence
+            </p>
 
         </footer>
 
@@ -1193,10 +1537,11 @@ System test has not been executed.
 </div>
 
 
-<!-- JAVASCRIPT -->
+<!-- =====================================================
+     JAVASCRIPT
+====================================================== -->
 
 <script src="{{ url_for('static', filename='script.js') }}"></script>
 
 </body>
-
 </html>
