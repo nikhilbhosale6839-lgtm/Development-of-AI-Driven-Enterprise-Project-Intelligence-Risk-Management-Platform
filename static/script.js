@@ -2,8 +2,8 @@
 
 /* ============================================================
    PROJECT RISK ADVISOR
-   Complete Frontend JavaScript
-   Compatible with Flask app.py
+   COMPLETE UPDATED FRONTEND JAVASCRIPT
+   File: static/script.js
 ============================================================ */
 
 
@@ -12,7 +12,9 @@
 ============================================================ */
 
 let dashboardData = {};
+let analysisData = {};
 let uploadedFiles = [];
+
 let riskChartInstance = null;
 let healthChartInstance = null;
 let analyticsRiskChartInstance = null;
@@ -21,454 +23,757 @@ let analyticsProgressChartInstance = null;
 let isUploading = false;
 let isAnalyzing = false;
 
+const API = {
+    upload: "/upload",
+    analyze: "/api/analyze",
+    dashboard: "/api/dashboard",
+    health: "/api/health",
+    progress: "/api/progress",
+    forecast: "/api/forecast",
+    analytics: "/api/analytics",
+    documentation: "/api/documentation",
+    risks: "/api/risks",
+    riskRegister: "/api/risk-register",
+    blockers: "/api/blockers",
+    actionItems: "/api/action-items",
+    userStories: "/api/user-stories",
+    ragChat: "/api/rag-chat",
+    ask: "/ask",
+    activity: "/api/activity",
+    reset: "/api/session/reset",
+    exportPdf: "/api/export/pdf",
+    exportExcel: "/api/export/excel",
+    systemTest: "/api/system-test",
+    status: "/api/status"
+};
+
 
 /* ============================================================
-   2. COMMON HELPERS
+   2. DOM HELPERS
 ============================================================ */
 
-function $(id) {
+function getElement(id) {
     return document.getElementById(id);
 }
 
 
 function setText(id, value) {
-    const element = $(id);
+    const element = getElement(id);
 
-    if (!element) return;
-
-    const text = value === null || value === undefined
-        ? ""
-        : String(value);
-
-    if (
-        element.tagName === "INPUT" ||
-        element.tagName === "TEXTAREA"
-    ) {
-        element.value = text;
-    } else {
-        element.textContent = text;
+    if (element) {
+        element.textContent =
+            value === null || value === undefined || value === ""
+                ? "--"
+                : String(value);
     }
 }
 
 
-function getArray(data, key) {
-    if (!data || !Array.isArray(data[key])) {
-        return [];
-    }
+function setHTML(id, value) {
+    const element = getElement(id);
 
-    return data[key];
+    if (element) {
+        element.innerHTML = value;
+    }
 }
 
 
 function escapeHTML(value) {
-    if (value === null || value === undefined) {
-        return "";
-    }
+    return String(value ?? "").replace(/[&<>"']/g, character => {
+        const entities = {
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#039;"
+        };
 
-    return String(value)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#039;");
+        return entities[character];
+    });
 }
 
 
-function formatDate(value) {
-    if (!value) return "-";
-
-    const date = new Date(value);
-
-    if (isNaN(date.getTime())) {
-        return String(value);
-    }
-
-    return date.toLocaleString("en-IN");
+function getArray(value) {
+    return Array.isArray(value) ? value : [];
 }
 
 
-function showStatus(id, message, type = "info") {
-    const element = $(id);
+function getObject(value) {
+    return value && typeof value === "object" && !Array.isArray(value)
+        ? value
+        : {};
+}
+
+
+function firstAvailable(...values) {
+    for (const value of values) {
+        if (value !== undefined && value !== null) {
+            return value;
+        }
+    }
+
+    return null;
+}
+
+
+function showMessage(id, message, type = "info") {
+    const element = getElement(id);
 
     if (!element) return;
 
     element.textContent = message;
-
-    element.className = "status-message " + type;
+    element.className = `status-message ${type}`;
 }
 
 
-function showNotification(message, type = "success") {
+function showEmptyMessage(id, message) {
+    const element = getElement(id);
 
-    let notification = $("appNotification");
+    if (!element) return;
 
-    if (!notification) {
-
-        notification = document.createElement("div");
-
-        notification.id = "appNotification";
-
-        notification.style.position = "fixed";
-        notification.style.top = "20px";
-        notification.style.right = "20px";
-        notification.style.zIndex = "99999";
-        notification.style.padding = "14px 22px";
-        notification.style.borderRadius = "10px";
-        notification.style.color = "#ffffff";
-        notification.style.fontSize = "14px";
-        notification.style.fontWeight = "600";
-        notification.style.boxShadow =
-            "0 5px 20px rgba(0,0,0,0.15)";
-
-        document.body.appendChild(notification);
-    }
-
-    notification.style.background =
-        type === "error" ? "#dc3545" :
-        type === "warning" ? "#f59e0b" :
-        "#198754";
-
-    notification.textContent = message;
-
-    notification.style.display = "block";
-
-    setTimeout(() => {
-        notification.style.display = "none";
-    }, 3500);
+    element.innerHTML = `
+        <p class="empty-state">${escapeHTML(message)}</p>
+    `;
 }
 
 
-/* ============================================================
-   3. API REQUEST HANDLER
-============================================================ */
+async function fetchJSON(url, options = {}) {
+    const response = await fetch(url, options);
 
-async function apiRequest(url, options = {}) {
+    let data = {};
 
     try {
-
-        const response = await fetch(url, options);
-
-        let result;
-
-        try {
-            result = await response.json();
-        } catch {
-            throw new Error("Server returned an invalid response.");
-        }
-
-        if (!response.ok) {
-
-            throw new Error(
-                result.error ||
-                result.message ||
-                "Request failed. HTTP " + response.status
-            );
-        }
-
-        if (result.success === false) {
-
-            throw new Error(
-                result.error ||
-                result.message ||
-                "Operation failed."
-            );
-        }
-
-        return result;
-
-    } catch (error) {
-
-        console.error("API Error:", error);
-
-        throw error;
+        data = await response.json();
+    } catch {
+        data = {};
     }
+
+    if (!response.ok) {
+        throw new Error(
+            data.error ||
+            data.message ||
+            `Request failed: ${response.status}`
+        );
+    }
+
+    return data;
 }
 
 
 /* ============================================================
-   4. NAVIGATION
+   3. SIDEBAR NAVIGATION
 ============================================================ */
 
 function initializeNavigation() {
 
-    const navLinks = document.querySelectorAll(".nav-link");
+    const navLinks = document.querySelectorAll("[data-page]");
+
+    const sections = document.querySelectorAll(".page-section");
+
+    const heading = getElement("headerHeading");
 
     navLinks.forEach(link => {
 
-        link.addEventListener("click", function (event) {
+        link.addEventListener("click", event => {
 
             event.preventDefault();
 
-            const target =
-                this.dataset.page ||
-                this.getAttribute("href");
+            const pageId = link.dataset.page;
 
-            if (!target) return;
+            if (!pageId) return;
 
-            const pageId = target.replace("#", "");
+            sections.forEach(section => {
+                section.classList.remove("active");
+            });
 
-            navigateToPage(pageId);
+            navLinks.forEach(nav => {
+                nav.classList.remove("active");
+            });
+
+            const selectedPage = getElement(pageId);
+
+            if (selectedPage) {
+                selectedPage.classList.add("active");
+            }
+
+            link.classList.add("active");
+
+            if (heading) {
+                heading.textContent =
+                    link.querySelector("span")?.textContent || "Dashboard";
+            }
+
+            if (window.innerWidth <= 900) {
+                getElement("sidebar")?.classList.remove("open");
+            }
+
+            loadPageData(pageId);
+        });
+
+    });
+
+    const sidebarToggle = getElement("sidebarToggle");
+
+    if (sidebarToggle) {
+
+        sidebarToggle.addEventListener("click", () => {
+
+            getElement("sidebar")?.classList.toggle("open");
 
         });
+
+    }
+
+}
+
+
+async function loadPageData(pageId) {
+
+    switch (pageId) {
+
+        case "dashboard":
+            await loadDashboard();
+            break;
+
+        case "analytics":
+            await loadAnalytics();
+            break;
+
+        case "scope":
+            await loadScope();
+            break;
+
+        case "risks":
+            await loadRisks();
+            break;
+
+        case "riskRegister":
+            await loadRiskRegister();
+            break;
+
+        case "blockers":
+            await loadBlockers();
+            break;
+
+        case "actions":
+            await loadActionItems();
+            break;
+
+        case "forecast":
+            await loadForecast();
+            break;
+
+        case "userStories":
+            await loadUserStories();
+            break;
+
+        case "documentation":
+            await loadDocumentation();
+            break;
+
+        case "systemTesting":
+            break;
+
+    }
+
+}
+
+
+/* ============================================================
+   4. DATE AND HEADER
+============================================================ */
+
+function initializeHeader() {
+
+    const dateElement = getElement("currentDate");
+
+    if (dateElement) {
+
+        dateElement.textContent =
+            new Date().toLocaleDateString("en-IN", {
+                day: "2-digit",
+                month: "short",
+                year: "numeric"
+            });
+
+    }
+
+}
+
+
+/* ============================================================
+   5. FILE SELECTION
+============================================================ */
+
+function initializeFileSelection() {
+
+    const fileInput = getElement("fileInput");
+
+    if (!fileInput) return;
+
+    fileInput.addEventListener("change", () => {
+
+        const files = Array.from(fileInput.files || []);
+
+        const selectedContainer = getElement("selectedFiles");
+
+        if (!selectedContainer) return;
+
+        if (files.length === 0) {
+
+            selectedContainer.innerHTML = "";
+
+            return;
+
+        }
+
+        selectedContainer.innerHTML = files.map(file => {
+
+            return `
+                <div class="selected-file">
+                    <i class="fas fa-file"></i>
+                    <span>${escapeHTML(file.name)}</span>
+                    <small>${formatFileSize(file.size)}</small>
+                </div>
+            `;
+
+        }).join("");
 
     });
 
 }
 
 
-function navigateToPage(pageId) {
+function formatFileSize(bytes) {
 
-    document.querySelectorAll(".page-section").forEach(section => {
+    if (!bytes) return "0 KB";
 
-        section.style.display = "none";
+    const kb = bytes / 1024;
 
-        section.classList.remove("active");
-
-    });
-
-    const targetPage = $(pageId);
-
-    if (targetPage) {
-
-        targetPage.style.display = "block";
-
-        targetPage.classList.add("active");
-
+    if (kb < 1024) {
+        return `${kb.toFixed(1)} KB`;
     }
 
-    document.querySelectorAll(".nav-link").forEach(link => {
+    return `${(kb / 1024).toFixed(2)} MB`;
 
-        link.classList.remove("active");
+}
 
-        const target =
-            link.dataset.page ||
-            link.getAttribute("href");
+/* ============================================================
+   CLEAR PREVIOUS ANALYSIS RESULTS
+============================================================ */
 
-        if (
-            target === pageId ||
-            target === "#" + pageId
-        ) {
-            link.classList.add("active");
+function clearPreviousResults() {
+
+    dashboardData = {};
+    analysisData = {};
+    uploadedFiles = [];
+
+    const defaults = {
+        healthScore: "--",
+        healthStatus: "No Analysis Available",
+        analysisStatus: "Waiting for Analysis",
+        riskCount: "0",
+        blockerCount: "0",
+        actionCount: "0",
+        projectName: "Not Available",
+        sessionIdInfo: "Not Available",
+        documentCount: "0",
+        lastUpdated: "Not Available",
+        progressPercentage: "0%",
+        progressStatus: "Upload documents to analyze project progress.",
+        analyticsHealthScore: "--",
+        analyticsRiskCount: "0",
+        analyticsBlockerCount: "0",
+        analyticsActionCount: "0",
+        scopeProjectName: "Project Name Not Available",
+        scopeCompleteness: "0%",
+        scopeGoalCount: "0",
+        scopeRequirementCount: "0",
+        scopeMilestoneCount: "0",
+        forecastStatus: "Not Available",
+        forecastCompletion: "--",
+        completedActions: "0",
+        pendingActionCount: "0",
+        forecastHighRisks: "0",
+        forecastMediumRisks: "0",
+        forecastBlockers: "0",
+        documentationRiskCount: "0",
+        documentationBlockerCount: "0",
+        documentationActionCount: "0"
+    };
+
+    Object.entries(defaults).forEach(([id, value]) => {
+        setText(id, value);
+    });
+
+    const progressBar = getElement("progressBar");
+
+    if (progressBar) {
+        progressBar.style.width = "0%";
+    }
+
+    const listIds = [
+        "dashboardInScope",
+        "dashboardOutOfScope",
+        "dashboardDeliverables",
+        "scopeInScope",
+        "scopeOutOfScope",
+        "scopeDeliverables",
+        "scopeGoals",
+        "scopeRequirements",
+        "scopeMilestones",
+        "documentationInScope",
+        "documentationOutOfScope",
+        "documentationDeliverables",
+        "forecastRecommendations"
+    ];
+
+    listIds.forEach(id => {
+        showEmptyMessage(id, "No data available.");
+    });
+
+    const tableIds = [
+        "riskTableBody",
+        "riskRegisterBody",
+        "blockerTableBody",
+        "actionTableBody",
+        "forecastTableBody"
+    ];
+
+    tableIds.forEach(id => {
+
+        const element = getElement(id);
+
+        if (element) {
+            element.innerHTML = `
+                <tr>
+                    <td colspan="5">No data available.</td>
+                </tr>
+            `;
         }
 
     });
 
-    const title = pageId
-        .replace(/([A-Z])/g, " $1")
-        .replace(/^./, char => char.toUpperCase());
+    setHTML("documentationSummary", "<p>No analysis available.</p>");
+    setHTML("forecastPrediction", "<p>No forecast available.</p>");
 
-    setText("pageTitle", title);
-    setText("headerHeading", title);
+    showEmptyMessage("recentActivity", "No recent activity available.");
+    showEmptyMessage("userStoriesList", "No saved user stories available.");
 
+    setText("uploadedDocumentCount", "0");
+
+    setHTML("uploadedFiles", `
+        <div class="empty-state">
+            <i class="fas fa-folder-open"></i>
+            <p>No documents uploaded yet.</p>
+        </div>
+    `);
+
+    setHTML("userStoryOutput", "No user story generated yet.");
+    setHTML("acceptanceCriteria", "No acceptance criteria available.");
+
+    const chatMessages = getElement("chatMessages");
+
+    if (chatMessages) {
+        chatMessages.innerHTML = `
+            <div class="chat-message assistant">
+                <div class="message-content">
+                    Upload your new project documents and ask questions.
+                </div>
+            </div>
+        `;
+    }
+
+    [
+        riskChartInstance,
+        healthChartInstance,
+        analyticsRiskChartInstance,
+        analyticsProgressChartInstance
+    ].forEach(chart => {
+        if (chart) {
+            chart.destroy();
+        }
+    });
+
+    riskChartInstance = null;
+    healthChartInstance = null;
+    analyticsRiskChartInstance = null;
+    analyticsProgressChartInstance = null;
 }
 
+/* ============================================================
+   6. DOCUMENT UPLOAD
+============================================================ */
 
-window.navigateToPage = navigateToPage;
+function initializeUpload() {
+
+    const uploadForm = getElement("uploadForm");
+
+    if (!uploadForm) return;
+
+    uploadForm.addEventListener("submit", async event => {
+
+        event.preventDefault();
+
+        if (isUploading) return;
+
+        const fileInput = getElement("fileInput");
+
+        const files = Array.from(fileInput?.files || []);
+
+        if (files.length === 0) {
+
+            showMessage(
+                "uploadStatus",
+                "Please select at least one document.",
+                "error"
+            );
+
+            return;
+
+        }
+
+        if (files.length > 10) {
+
+            showMessage(
+                "uploadStatus",
+                "Maximum 10 documents can be uploaded at once.",
+                "error"
+            );
+
+            return;
+
+        }
+
+        const formData = new FormData();
+
+        files.forEach(file => {
+            formData.append("files", file);
+        });
+
+        isUploading = true;
+
+        showMessage(
+            "uploadStatus",
+            "Uploading documents...",
+            "info"
+        );
+
+        const submitButton =
+            uploadForm.querySelector('button[type="submit"]');
+
+        if (submitButton) {
+            submitButton.disabled = true;
+        }
+
+        try {
+
+            const data = await fetchJSON(API.upload, {
+                method: "POST",
+                body: formData
+            });
+
+            const uploaded = getArray(
+                firstAvailable(
+                    data.uploaded_files,
+                    data.files,
+                    data.uploaded,
+                    []
+                )
+            );
+
+            uploadedFiles = uploaded;
+
+            showMessage(
+                "uploadStatus",
+                data.message || "Documents uploaded successfully.",
+                "success"
+                );
+
+            fileInput.value = "";
+
+            setHTML("selectedFiles", "");
+
+            // Clear all previous frontend analysis and results
+clearPreviousResults();
+
+// Load only the newly uploaded documents
+await loadUploadedFiles();
+
+// Refresh dashboard with the latest backend data
+await loadDashboard();
+
+         } 
+         catch (error) {
+
+            showMessage(
+                "uploadStatus",
+                error.message,
+                "error"
+            );
+
+        } finally {
+
+            isUploading = false;
+
+            if (submitButton) {
+                submitButton.disabled = false;
+            }
+
+        }
+
+    });
+
+}
 
 
 /* ============================================================
-   5. CURRENT DATE
+   7. UPLOADED FILE LIST
 ============================================================ */
 
-function initializeDate() {
+async function loadUploadedFiles() {
 
-    const dateElement = $("currentDate");
-
-    if (!dateElement) return;
-
-    dateElement.textContent =
-        new Date().toLocaleDateString("en-IN", {
-            weekday: "long",
-            year: "numeric",
-            month: "long",
-            day: "numeric"
-        });
-
-}
-
-
-/* ============================================================
-   6. FILE UPLOAD INITIALIZATION
-============================================================ */
-
-function initializeFileUpload() {
-
-    const fileInput = $("fileInput");
-
-    const uploadForm = $("uploadForm");
-
-    if (fileInput) {
-
-        fileInput.addEventListener("change", function () {
-
-            uploadedFiles = Array.from(this.files || []);
-
-            displaySelectedFiles();
-
-        });
-
-    }
-
-    if (uploadForm) {
-
-        uploadForm.addEventListener("submit", function (event) {
-
-            event.preventDefault();
-
-            uploadDocuments();
-
-        });
-
-    }
-
-}
-
-
-function displaySelectedFiles() {
-
-    const container = $("selectedFiles");
+    const container = getElement("uploadedFiles");
 
     if (!container) return;
 
-    if (!uploadedFiles.length) {
+    try {
 
-        container.innerHTML = "";
+        const data = await fetchJSON("/api/documents");
 
-        return;
+        uploadedFiles = getArray(
+            firstAvailable(
+                data.documents,
+                data.files,
+                []
+            )
+        );
+
+        renderUploadedFiles();
+
+    } catch {
+
+        renderUploadedFiles();
+
     }
 
-    container.innerHTML = uploadedFiles.map(file => {
+}
+
+
+function renderUploadedFiles() {
+
+    const container = getElement("uploadedFiles");
+
+    if (!container) return;
+
+    setText("uploadedDocumentCount", uploadedFiles.length);
+
+    if (uploadedFiles.length === 0) {
+
+        showEmptyMessage(
+            "uploadedFiles",
+            "No documents uploaded yet."
+        );
+
+        return;
+
+    }
+
+    container.innerHTML = uploadedFiles.map((file, index) => {
+
+        const filename =
+            typeof file === "string"
+                ? file
+                : firstAvailable(file.filename, file.name, "Document");
 
         return `
-            <div class="selected-file-item">
-                <span>
-                    <i class="fas fa-file"></i>
-                    ${escapeHTML(file.name)}
-                </span>
+            <div class="uploaded-file-item">
 
-                <span>
-                    ${(file.size / 1024).toFixed(1)} KB
-                </span>
+                <div>
+                    <i class="fas fa-file-alt"></i>
+                    <span>${escapeHTML(filename)}</span>
+                </div>
+
+                <button
+                    type="button"
+                    class="delete-file-button"
+                    data-filename="${escapeHTML(filename)}"
+                    title="Delete document">
+
+                    <i class="fas fa-trash"></i>
+
+                </button>
+
             </div>
         `;
 
     }).join("");
 
-}
+    container.querySelectorAll(".delete-file-button").forEach(button => {
 
+        button.addEventListener("click", async () => {
 
-/* ============================================================
-   7. DOCUMENT UPLOAD
-============================================================ */
+            const filename = button.dataset.filename;
 
-async function uploadDocuments() {
+            if (!confirm(`Delete ${filename}?`)) return;
 
-    if (isUploading) return;
-
-    const fileInput = $("fileInput");
-
-    if (!fileInput || !fileInput.files.length) {
-
-        showNotification(
-            "Please select documents before uploading.",
-            "warning"
-        );
-
-        return;
-    }
-
-    isUploading = true;
-
-    const formData = new FormData();
-
-    Array.from(fileInput.files).forEach(file => {
-
-        formData.append("files", file);
-
-    });
-
-    const uploadButton =
-        document.querySelector('[onclick="uploadDocuments()"]') ||
-        $("uploadButton");
-
-    if (uploadButton) {
-
-        uploadButton.disabled = true;
-
-        uploadButton.textContent = "Uploading...";
-
-    }
-
-    showStatus(
-        "uploadStatus",
-        "Uploading documents...",
-        "info"
-    );
-
-    try {
-
-        const result = await apiRequest("/upload", {
-
-            method: "POST",
-
-            body: formData
+            await deleteUploadedFile(filename);
 
         });
 
-        showStatus(
+    });
+
+}
+
+
+async function deleteUploadedFile(filename) {
+
+    try {
+
+        await fetchJSON(
+            `/api/documents/${encodeURIComponent(filename)}`,
+            {
+                method: "DELETE"
+            }
+        );
+
+        showMessage(
             "uploadStatus",
-            result.message || "Documents uploaded successfully.",
+            "Document deleted successfully.",
             "success"
         );
 
-        showNotification(
-            "Documents uploaded successfully."
-        );
+        await loadUploadedFiles();
 
-        fileInput.value = "";
-
-        uploadedFiles = [];
-
-        displaySelectedFiles();
-
-        await refreshDashboard();
+        await loadDashboard();
 
     } catch (error) {
 
-        showStatus(
+        showMessage(
             "uploadStatus",
             error.message,
             "error"
         );
-
-        showNotification(
-            error.message,
-            "error"
-        );
-
-    } finally {
-
-        isUploading = false;
-
-        if (uploadButton) {
-
-            uploadButton.disabled = false;
-
-            uploadButton.textContent = "Upload Documents";
-
-        }
 
     }
 
 }
 
 
-window.uploadDocuments = uploadDocuments;
-
-
 /* ============================================================
-   8. ANALYZE PROJECT
+   8. PROJECT ANALYSIS
 ============================================================ */
+
+function initializeAnalysis() {
+
+    const analyzeButton = getElement("analyzeButton");
+
+    if (!analyzeButton) return;
+
+    analyzeButton.addEventListener("click", analyzeProject);
+
+}
+
 
 async function analyzeProject() {
 
@@ -476,70 +781,55 @@ async function analyzeProject() {
 
     isAnalyzing = true;
 
-    const analyzeButton =
-        document.querySelector('[onclick="analyzeProject()"]') ||
-        $("analyzeButton");
+    const button = getElement("analyzeButton");
 
-    if (analyzeButton) {
+    if (button) {
 
-        analyzeButton.disabled = true;
+        button.disabled = true;
 
-        analyzeButton.textContent = "Analyzing Project...";
+        button.innerHTML = `
+            <i class="fas fa-spinner fa-spin"></i>
+            Analyzing Project...
+        `;
 
     }
 
-    showNotification(
-        "Project analysis started.",
-        "info"
-    );
-
-    showStatus(
-        "analysisStatus",
-        "Analysis in progress...",
+    showMessage(
+        "uploadStatus",
+        "Project analysis is running...",
         "info"
     );
 
     try {
 
-        const result = await apiRequest("/api/analyze", {
-
+        const data = await fetchJSON(API.analyze, {
             method: "POST",
-
             headers: {
                 "Content-Type": "application/json"
             },
-
             body: JSON.stringify({})
-
         });
 
-        dashboardData = result.data || result;
-
-        showNotification(
-            result.message || "Project analysis completed."
+        analysisData = getObject(
+            firstAvailable(
+                data.analysis,
+                data.data,
+                data
+            )
         );
 
-        showStatus(
-            "analysisStatus",
-            "Analysis Completed",
+        showMessage(
+            "uploadStatus",
+            data.message || "Project analysis completed successfully.",
             "success"
         );
-
-        await refreshDashboard();
-
-        navigateToPage("dashboard");
+        
+        await refreshAllData();
 
     } catch (error) {
 
-        console.error("Analysis Error:", error);
-
-        showNotification(
-            error.message,
-            "error"
-        );
-
-        showStatus(
-            "analysisStatus",
+        showMessage(
+            "uploadStatus",
             error.message,
             "error"
         );
@@ -548,11 +838,14 @@ async function analyzeProject() {
 
         isAnalyzing = false;
 
-        if (analyzeButton) {
+        if (button) {
 
-            analyzeButton.disabled = false;
+            button.disabled = false;
 
-            analyzeButton.textContent = "Analyze Project";
+            button.innerHTML = `
+                <i class="fas fa-brain"></i>
+                Analyze Project
+            `;
 
         }
 
@@ -561,295 +854,305 @@ async function analyzeProject() {
 }
 
 
-window.analyzeProject = analyzeProject;
+/* ============================================================
+   9. REFRESH ALL DATA
+============================================================ */
+
+async function refreshAllData() {
+
+    await Promise.allSettled([
+
+        loadDashboard(),
+
+        loadAnalytics(),
+
+        loadScope(),
+
+        loadRisks(),
+
+        loadRiskRegister(),
+
+        loadBlockers(),
+
+        loadActionItems(),
+
+        loadForecast(),
+
+        loadUserStories(),
+
+        loadDocumentation(),
+
+        loadUploadedFiles()
+
+    ]);
+
+}
 
 
 /* ============================================================
-   9. REFRESH DASHBOARD
+   10. DASHBOARD
 ============================================================ */
 
-async function refreshDashboard() {
+async function loadDashboard() {
 
     try {
 
-        const result = await apiRequest("/api/dashboard");
+        const data = await fetchJSON(API.dashboard);
 
-        dashboardData = result.data || result;
-
-        updateDashboard(dashboardData);
-
-        updateAnalytics(dashboardData);
-
-        updateRiskTable(
-            getArray(dashboardData, "risks")
+        dashboardData = getObject(
+            firstAvailable(
+                data.dashboard,
+                data.data,
+                data
+            )
         );
 
-        updateRiskRegister(
-            getArray(dashboardData, "risks")
-        );
-
-        updateBlockerTable(
-            getArray(dashboardData, "blockers")
-        );
-
-        updateActionTable(
-            getArray(dashboardData, "actions")
-        );
-
-        updateForecast(dashboardData.forecast || {});
-
-        updateDocumentation(dashboardData);
-
-        updateUploadedFiles(dashboardData);
-
-        updateUserStories(
-            getArray(dashboardData, "user_stories")
-        );
+        renderDashboard(dashboardData);
 
     } catch (error) {
 
-        console.error("Dashboard Refresh Error:", error);
+        console.error("Dashboard loading error:", error);
 
     }
 
 }
 
 
-window.refreshDashboard = refreshDashboard;
+function renderDashboard(data) {
 
+    const health = getObject(data.health);
 
-/* ============================================================
-   10. MAIN DASHBOARD
-============================================================ */
-
-function updateDashboard(data) {
-
-    if (!data) return;
-
-    const health = data.health || {};
-
-    const risks = getArray(data, "risks");
-
-    const blockers = getArray(data, "blockers");
-
-    const actions = getArray(data, "actions");
-
-    const inScope = getArray(data, "in_scope");
-
-    const outOfScope = getArray(data, "out_of_scope");
-
-    const deliverables = getArray(data, "deliverables");
-
-    const healthScore = Number(health.score || 0);
-
-    setText(
-        "healthScore",
-        healthScore + "%"
+    const hasAnalysis = Boolean(
+        firstAvailable(
+            data.has_analysis,
+            data.analysis_available,
+            data.analyzed,
+            false
+        )
     );
 
-    setText(
-        "healthStatus",
-        health.status || "Not Analyzed"
+    const score = firstAvailable(
+        data.health_score,
+        health.score,
+        data.score
     );
+
+    if (!hasAnalysis) {
+
+        setText("healthScore", "--");
+
+        setText("healthStatus", "No Analysis Available");
+
+        setText("analysisStatus", "Waiting for Analysis");
+
+    } else {
+
+        setText("healthScore", `${score ?? "--"}%`);
+
+        setText(
+            "healthStatus",
+            firstAvailable(
+                data.health_status,
+                health.status,
+                "Not Available"
+            )
+        );
+
+        setText("analysisStatus", "Analysis Completed");
+
+    }
 
     setText(
         "riskCount",
-        risks.length
+        firstAvailable(data.risk_count, getArray(data.risks).length, 0)
     );
 
     setText(
         "blockerCount",
-        blockers.length
+        firstAvailable(data.blocker_count, getArray(data.blockers).length, 0)
     );
 
     setText(
         "actionCount",
-        actions.length
+        firstAvailable(data.action_count, getArray(data.action_items).length, 0)
     );
 
     setText(
-        "dashboardInScope",
-        inScope.join("\n") || "No scope identified."
+        "projectName",
+        firstAvailable(data.project_name, "Not Available")
     );
 
     setText(
-        "dashboardOutOfScope",
-        outOfScope.join("\n") || "No out-of-scope items."
-    );
-
-    setText(
-        "dashboardDeliverables",
-        deliverables.join("\n") || "No deliverables identified."
-    );
-
-    const progress = Number(
-        data.progress?.percentage ?? 0
-    );
-
-    setText(
-        "projectProgress",
-        progress + "%"
-    );
-
-    setText(
-        "progressPercentage",
-        progress + "%"
-    );
-
-    setText(
-        "progressStatus",
-        data.progress?.status || "Not Started"
-    );
-
-    const progressBar = $("progressBar");
-
-    if (progressBar) {
-
-        progressBar.style.width =
-            Math.max(0, Math.min(100, progress)) + "%";
-
-    }
-
-    setText(
-        "sessionId",
-        data.session_id || "-"
+        "sessionIdInfo",
+        firstAvailable(data.session_id, "Not Available")
     );
 
     setText(
         "documentCount",
-        data.document_summary?.total_documents ??
-        data.documents?.length ??
-        data.uploaded_files?.length ??
-        0
-    );
-
-    setText(
-        "analysisStatus",
-        data.analysis_status || "Waiting"
+        firstAvailable(
+            data.document_count,
+            getArray(data.documents).length,
+            0
+        )
     );
 
     setText(
         "lastUpdated",
-        formatDate(data.analyzed_at)
-    );
-
-    renderCharts(data);
-
-}
-
-
-/* ============================================================
-   11. ANALYTICS
-============================================================ */
-
-function updateAnalytics(data) {
-
-    if (!data) return;
-
-    const risks = getArray(data, "risks");
-
-    const blockers = getArray(data, "blockers");
-
-    const actions = getArray(data, "actions");
-
-    const forecast = data.forecast || {};
-
-    setText(
-        "analyticsRiskCount",
-        risks.length
-    );
-
-    setText(
-        "analyticsBlockerCount",
-        blockers.length
-    );
-
-    setText(
-        "analyticsActionCount",
-        actions.length
-    );
-
-    setText(
-        "analyticsHealthScore",
-        (data.health?.score || 0) + "%"
+        firstAvailable(data.last_updated, data.updated_at, "Not Available")
     );
 
     const progress = Number(
-        data.progress?.percentage || 0
+        firstAvailable(
+            data.progress,
+            data.progress_percentage,
+            0
+        )
     );
+
+    setText("progressPercentage", `${progress}%`);
+
+    const progressBar = getElement("progressBar");
+
+    if (progressBar) {
+
+        progressBar.style.width =
+            `${Math.max(0, Math.min(100, progress))}%`;
+
+    }
 
     setText(
-        "analyticsProgress",
-        progress + "%"
+        "progressStatus",
+        firstAvailable(
+            data.progress_status,
+            "Project progress information."
+        )
     );
 
-    renderCharts(data);
+    renderList(
+        "dashboardInScope",
+        firstAvailable(data.in_scope, data.scope?.in_scope, [])
+    );
+
+    renderList(
+        "dashboardOutOfScope",
+        firstAvailable(data.out_of_scope, data.scope?.out_of_scope, [])
+    );
+
+    renderList(
+        "dashboardDeliverables",
+        firstAvailable(data.deliverables, data.scope?.deliverables, [])
+    );
+
+    renderActivity(
+        firstAvailable(data.recent_activity, data.activity, [])
+    );
+
+    renderDashboardCharts(data);
 
 }
 
 
 /* ============================================================
-   12. CHARTS
+   11. LIST RENDERING
 ============================================================ */
 
-function createChart(canvasId, type, labels, values, label) {
+function renderList(id, items) {
 
-    const canvas = $(canvasId);
+    const container = getElement(id);
 
-    if (!canvas || typeof Chart === "undefined") {
-        return null;
+    if (!container) return;
+
+    items = getArray(items);
+
+    if (items.length === 0) {
+
+        container.innerHTML = "<li>No data available.</li>";
+
+        return;
+
     }
 
-    return new Chart(canvas, {
+    container.innerHTML = items.map(item => {
 
-        type: type,
+        const value =
+            typeof item === "object"
+                ? firstAvailable(
+                    item.description,
+                    item.name,
+                    item.title,
+                    JSON.stringify(item)
+                )
+                : item;
 
-        data: {
+        return `<li>${escapeHTML(value)}</li>`;
 
-            labels: labels,
-
-            datasets: [{
-
-                label: label,
-
-                data: values,
-
-                borderWidth: 2,
-
-                tension: 0.3,
-
-                fill: type === "line"
-
-            }]
-
-        },
-
-        options: {
-
-            responsive: true,
-
-            maintainAspectRatio: false,
-
-            plugins: {
-
-                legend: {
-                    display: true
-                }
-
-            }
-
-        }
-
-    });
+    }).join("");
 
 }
 
 
-function renderCharts(data) {
+function renderActivity(items) {
 
-    const risks = getArray(data, "risks");
+    const container = getElement("recentActivity");
 
-    const severityCounts = {
+    if (!container) return;
+
+    items = getArray(items);
+
+    if (items.length === 0) {
+
+        showEmptyMessage(
+            "recentActivity",
+            "No recent activity available."
+        );
+
+        return;
+
+    }
+
+    container.innerHTML = items.map(item => {
+
+        const message =
+            typeof item === "string"
+                ? item
+                : firstAvailable(
+                    item.message,
+                    item.action,
+                    item.description,
+                    "Activity recorded"
+                );
+
+        const timestamp =
+            typeof item === "object"
+                ? firstAvailable(item.timestamp, item.date, "")
+                : "";
+
+        return `
+            <div class="activity-item">
+
+                <p>${escapeHTML(message)}</p>
+
+                <small>${escapeHTML(timestamp)}</small>
+
+            </div>
+        `;
+
+    }).join("");
+
+}
+
+
+/* ============================================================
+   12. DASHBOARD CHARTS
+============================================================ */
+
+function renderDashboardCharts(data) {
+
+    const risks = getArray(
+        firstAvailable(data.risks, data.risk_analysis, [])
+    );
+
+    const riskCounts = {
         High: 0,
         Medium: 0,
         Low: 0
@@ -857,850 +1160,1135 @@ function renderCharts(data) {
 
     risks.forEach(risk => {
 
-        const severity =
-            String(risk.severity || "Low").toLowerCase();
+        const severity = String(
+            firstAvailable(
+                risk.severity,
+                risk.priority,
+                "Low"
+            )
+        ).toLowerCase();
 
-        if (severity === "high" || severity === "critical") {
-
-            severityCounts.High++;
-
-        } else if (severity === "medium") {
-
-            severityCounts.Medium++;
-
+        if (severity.includes("high") || severity.includes("critical")) {
+            riskCounts.High++;
+        } else if (severity.includes("medium") || severity.includes("moderate")) {
+            riskCounts.Medium++;
         } else {
-
-            severityCounts.Low++;
-
+            riskCounts.Low++;
         }
 
     });
 
-    const healthScore =
-        Number(data.health?.score || 0);
+    const riskCanvas = getElement("riskChart");
 
-    const progress =
-        Number(data.progress?.percentage || 0);
+    if (riskCanvas && typeof Chart !== "undefined") {
 
-
-    if (riskChartInstance) {
-
-        riskChartInstance.destroy();
-
-        riskChartInstance = null;
-
-    }
-
-    if (healthChartInstance) {
-
-        healthChartInstance.destroy();
-
-        healthChartInstance = null;
-
-    }
-
-    if (analyticsRiskChartInstance) {
-
-        analyticsRiskChartInstance.destroy();
-
-        analyticsRiskChartInstance = null;
-
-    }
-
-    if (analyticsProgressChartInstance) {
-
-        analyticsProgressChartInstance.destroy();
-
-        analyticsProgressChartInstance = null;
-
-    }
-
-
-    riskChartInstance = createChart(
-        "riskChart",
-        "doughnut",
-        ["High", "Medium", "Low"],
-        [
-            severityCounts.High,
-            severityCounts.Medium,
-            severityCounts.Low
-        ],
-        "Risk Severity"
-    );
-
-
-    healthChartInstance = createChart(
-        "healthChart",
-        "bar",
-        ["Health Score", "Progress"],
-        [healthScore, progress],
-        "Project Status"
-    );
-
-
-    analyticsRiskChartInstance = createChart(
-        "analyticsRiskChart",
-        "pie",
-        ["High", "Medium", "Low"],
-        [
-            severityCounts.High,
-            severityCounts.Medium,
-            severityCounts.Low
-        ],
-        "Risk Distribution"
-    );
-
-
-    analyticsProgressChartInstance = createChart(
-        "analyticsProgressChart",
-        "bar",
-        ["Health Score", "Progress"],
-        [healthScore, progress],
-        "Project Metrics"
-    );
-
-}
-
-
-/* ============================================================
-   13. RISK TABLE
-============================================================ */
-
-function updateRiskTable(risks) {
-
-    const tableBody = $("riskTableBody");
-
-    if (!tableBody) return;
-
-    if (!risks.length) {
-
-        tableBody.innerHTML = `
-            <tr>
-                <td colspan="7">
-                    No risks identified yet.
-                </td>
-            </tr>
-        `;
-
-        return;
-    }
-
-    tableBody.innerHTML = risks.map((risk, index) => {
-
-        return `
-
-            <tr>
-
-                <td>${escapeHTML(risk.id || index + 1)}</td>
-
-                <td>
-                    ${escapeHTML(risk.title || "Untitled Risk")}
-                </td>
-
-                <td>
-                    ${escapeHTML(risk.description || "-")}
-                </td>
-
-                <td>
-                    <span class="severity-badge ${escapeHTML(
-                        String(risk.severity || "Low").toLowerCase()
-                    )}">
-                        ${escapeHTML(risk.severity || "Low")}
-                    </span>
-                </td>
-
-                <td>
-                    ${escapeHTML(risk.status || "Open")}
-                </td>
-
-                <td>
-                    ${escapeHTML(risk.mitigation || "-")}
-                </td>
-
-            </tr>
-
-        `;
-
-    }).join("");
-
-}
-
-
-/* ============================================================
-   14. RISK REGISTER
-============================================================ */
-
-function updateRiskRegister(risks) {
-
-    const tableBody = $("riskRegisterBody");
-
-    if (!tableBody) return;
-
-    if (!risks.length) {
-
-        tableBody.innerHTML = `
-            <tr>
-                <td colspan="6">
-                    No risk register records available.
-                </td>
-            </tr>
-        `;
-
-        return;
-    }
-
-    tableBody.innerHTML = risks.map((risk, index) => {
-
-        return `
-
-            <tr>
-
-                <td>${escapeHTML(risk.id || index + 1)}</td>
-
-                <td>${escapeHTML(risk.title || "-")}</td>
-
-                <td>${escapeHTML(risk.category || "-")}</td>
-
-                <td>${escapeHTML(risk.severity || "-")}</td>
-
-                <td>${escapeHTML(risk.status || "Open")}</td>
-
-                <td>${escapeHTML(risk.mitigation || "-")}</td>
-
-            </tr>
-
-        `;
-
-    }).join("");
-
-}
-
-
-/* ============================================================
-   15. BLOCKER TABLE
-============================================================ */
-
-function updateBlockerTable(blockers) {
-
-    const tableBody = $("blockerTableBody");
-
-    if (!tableBody) return;
-
-    if (!blockers.length) {
-
-        tableBody.innerHTML = `
-            <tr>
-                <td colspan="7">
-                    No blockers identified.
-                </td>
-            </tr>
-        `;
-
-        return;
-    }
-
-    tableBody.innerHTML = blockers.map((blocker, index) => {
-
-        return `
-
-            <tr>
-
-                <td>${escapeHTML(blocker.id || index + 1)}</td>
-
-                <td>${escapeHTML(blocker.title || "-")}</td>
-
-                <td>${escapeHTML(blocker.description || "-")}</td>
-
-                <td>${escapeHTML(blocker.severity || "-")}</td>
-
-                <td>${escapeHTML(blocker.owner || "-")}</td>
-
-                <td>${escapeHTML(blocker.status || "Open")}</td>
-
-                <td>${escapeHTML(blocker.resolution || "-")}</td>
-
-            </tr>
-
-        `;
-
-    }).join("");
-
-}
-
-
-/* ============================================================
-   16. ACTION ITEMS TABLE
-============================================================ */
-
-function updateActionTable(actions) {
-
-    const tableBody = $("actionTableBody");
-
-    if (!tableBody) return;
-
-    if (!actions.length) {
-
-        tableBody.innerHTML = `
-            <tr>
-                <td colspan="7">
-                    No action items available.
-                </td>
-            </tr>
-        `;
-
-        return;
-    }
-
-    tableBody.innerHTML = actions.map((action, index) => {
-
-        return `
-
-            <tr>
-
-                <td>${escapeHTML(action.id || index + 1)}</td>
-
-                <td>${escapeHTML(action.title || "-")}</td>
-
-                <td>${escapeHTML(action.description || "-")}</td>
-
-                <td>${escapeHTML(action.owner || "-")}</td>
-
-                <td>${escapeHTML(action.priority || "-")}</td>
-
-                <td>${escapeHTML(action.status || "Pending")}</td>
-
-                <td>${escapeHTML(action.due_date || "-")}</td>
-
-            </tr>
-
-        `;
-
-    }).join("");
-
-}
-
-
-/* ============================================================
-   17. PROJECT FORECAST
-============================================================ */
-
-function updateForecast(forecast) {
-
-    if (!forecast) return;
-
-    setText(
-        "forecastStatus",
-        forecast.delivery_status || "Not Available"
-    );
-
-    setText(
-        "forecastPrediction",
-        forecast.prediction || "No prediction available."
-    );
-
-    setText(
-        "forecastCompletion",
-        (forecast.completion_rate || 0) + "%"
-    );
-
-    setText(
-        "completedActions",
-        forecast.completed_actions || 0
-    );
-
-    setText(
-        "pendingActionCount",
-        forecast.pending_actions?.length || 0
-    );
-
-    setText(
-        "forecastHighRisks",
-        forecast.high_risks || 0
-    );
-
-    setText(
-        "forecastMediumRisks",
-        forecast.medium_risks || 0
-    );
-
-    setText(
-        "forecastBlockers",
-        forecast.blockers || 0
-    );
-
-
-    const recommendations =
-        Array.isArray(forecast.recommendations)
-            ? forecast.recommendations
-            : [];
-
-    const recommendationElement = $("forecastRecommendations");
-
-    if (recommendationElement) {
-
-        recommendationElement.innerHTML = recommendations.length
-
-            ? recommendations.map(item => `
-                <li>${escapeHTML(item)}</li>
-            `).join("")
-
-            : "<li>No recommendations available.</li>";
-
-    }
-
-
-    const pendingActions =
-        Array.isArray(forecast.pending_actions)
-            ? forecast.pending_actions
-            : [];
-
-    const forecastTable = $("forecastTableBody");
-
-    if (forecastTable) {
-
-        if (!pendingActions.length) {
-
-            forecastTable.innerHTML = `
-                <tr>
-                    <td colspan="4">
-                        No pending actions.
-                    </td>
-                </tr>
-            `;
-
-        } else {
-
-            forecastTable.innerHTML = pendingActions.map(
-                (action, index) => {
-
-                    return `
-
-                        <tr>
-
-                            <td>
-                                ${escapeHTML(action.id || index + 1)}
-                            </td>
-
-                            <td>
-                                ${escapeHTML(action.title || "-")}
-                            </td>
-
-                            <td>
-                                ${escapeHTML(action.owner || "-")}
-                            </td>
-
-                            <td>
-                                ${escapeHTML(action.status || "Pending")}
-                            </td>
-
-                        </tr>
-
-                    `;
-
-                }
-            ).join("");
-
+        if (riskChartInstance) {
+            riskChartInstance.destroy();
         }
 
-    }
+        riskChartInstance = new Chart(riskCanvas, {
 
-}
+            type: "doughnut",
 
+            data: {
 
-/* ============================================================
-   18. DOCUMENTATION
-============================================================ */
+                labels: ["High", "Medium", "Low"],
 
-function updateDocumentation(data) {
+                datasets: [{
+                    data: [
+                        riskCounts.High,
+                        riskCounts.Medium,
+                        riskCounts.Low
+                    ]
+                }]
 
-    if (!data) return;
-
-    const scope = getArray(data, "in_scope");
-
-    const outOfScope = getArray(data, "out_of_scope");
-
-    const deliverables = getArray(data, "deliverables");
-
-    const risks = getArray(data, "risks");
-
-    const blockers = getArray(data, "blockers");
-
-    const actions = getArray(data, "actions");
-
-
-    setText(
-        "documentationInScope",
-        scope.join("\n") || "No scope information available."
-    );
-
-    setText(
-        "documentationOutOfScope",
-        outOfScope.join("\n") || "No out-of-scope information available."
-    );
-
-    setText(
-        "documentationDeliverables",
-        deliverables.join("\n") || "No deliverables available."
-    );
-
-    setText(
-        "documentationRiskCount",
-        risks.length
-    );
-
-    setText(
-        "documentationBlockerCount",
-        blockers.length
-    );
-
-    setText(
-        "documentationActionCount",
-        actions.length
-    );
-
-    setText(
-        "documentationSummary",
-        data.summary ||
-        data.scope?.summary ||
-        "Project documentation analysis is available after document processing."
-    );
-
-}
-
-
-/* ============================================================
-   19. UPLOADED DOCUMENTS
-============================================================ */
-
-function updateUploadedFiles(data) {
-
-    const container = $("uploadedFiles");
-
-    if (!container) return;
-
-    let documents = [];
-
-    if (Array.isArray(data.documents)) {
-
-        documents = data.documents;
-
-    } else if (Array.isArray(data.uploaded_files)) {
-
-        documents = data.uploaded_files;
-
-    } else if (Array.isArray(data.document_summary?.documents)) {
-
-        documents = data.document_summary.documents;
-
-    }
-
-    if (!documents.length) {
-
-        container.innerHTML = `
-            <div class="empty-state">
-                <i class="fas fa-folder-open"></i>
-                <p>No documents uploaded yet.</p>
-            </div>
-        `;
-
-        return;
-    }
-
-    container.innerHTML = documents.map((document, index) => {
-
-        const name =
-            typeof document === "string"
-                ? document
-                : document.filename ||
-                  document.name ||
-                  document.original_filename ||
-                  "Document " + (index + 1);
-
-        return `
-
-            <div class="uploaded-file-card">
-
-                <div class="file-icon">
-                    <i class="fas fa-file-alt"></i>
-                </div>
-
-                <div class="file-info">
-
-                    <h4>${escapeHTML(name)}</h4>
-
-                    <small>
-                        ${escapeHTML(
-                            typeof document === "object"
-                                ? document.status || "Uploaded"
-                                : "Uploaded"
-                        )}
-                    </small>
-
-                </div>
-
-            </div>
-
-        `;
-
-    }).join("");
-
-}
-
-
-/* ============================================================
-   20. USER STORY GENERATION
-============================================================ */
-
-async function generateUserStory() {
-
-    const requirementInput = $("requirementInput");
-
-    if (!requirementInput) {
-
-        showNotification(
-            "Requirement input field not found.",
-            "error"
-        );
-
-        return;
-    }
-
-    const requirement = requirementInput.value.trim();
-
-    if (!requirement) {
-
-        showNotification(
-            "Please enter a requirement.",
-            "warning"
-        );
-
-        return;
-    }
-
-    const button = $("generateStoryButton");
-
-    if (button) {
-
-        button.disabled = true;
-
-        button.textContent = "Generating...";
-
-    }
-
-    showStatus(
-        "storyStatus",
-        "Generating user story...",
-        "info"
-    );
-
-    try {
-
-        const result = await apiRequest("/api/user-story", {
-
-            method: "POST",
-
-            headers: {
-                "Content-Type": "application/json"
             },
 
-            body: JSON.stringify({
-
-                title: requirement,
-
-                description: requirement
-
-            })
-
-        });
-
-        const story = result.data || result.story || result;
-
-        displayGeneratedStory(story);
-
-        showStatus(
-            "storyStatus",
-            "User story generated successfully.",
-            "success"
-        );
-
-        showNotification(
-            "User story generated successfully."
-        );
-
-        await refreshDashboard();
-
-    } catch (error) {
-
-        showStatus(
-            "storyStatus",
-            error.message,
-            "error"
-        );
-
-        showNotification(
-            error.message,
-            "error"
-        );
-
-    } finally {
-
-        if (button) {
-
-            button.disabled = false;
-
-            button.textContent = "Generate User Story";
-
-        }
-
-    }
-
-}
-
-
-function displayGeneratedStory(story) {
-
-    if (!story) return;
-
-    setText(
-        "userStoryOutput",
-        story.user_story ||
-        story.story ||
-        story.title ||
-        story.description ||
-        JSON.stringify(story, null, 2)
-    );
-
-    const criteria = $("acceptanceCriteria");
-
-    if (criteria) {
-
-        const acceptanceCriteria =
-            story.acceptance_criteria ||
-            story.acceptanceCriteria ||
-            [];
-
-        if (Array.isArray(acceptanceCriteria)) {
-
-            criteria.innerHTML = acceptanceCriteria.map(item => {
-
-                return `
-                    <li>${escapeHTML(item)}</li>
-                `;
-
-            }).join("");
-
-        } else {
-
-            criteria.textContent =
-                String(acceptanceCriteria || "No acceptance criteria available.");
-
-        }
-
-    }
-
-}
-
-
-function updateUserStories(stories) {
-
-    const container = $("userStoriesList");
-
-    if (!container) return;
-
-    if (!stories.length) {
-
-        container.innerHTML = `
-            <p>No user stories generated yet.</p>
-        `;
-
-        return;
-    }
-
-    container.innerHTML = stories.map((story, index) => {
-
-        return `
-
-            <div class="user-story-card">
-
-                <h4>
-                    ${escapeHTML(
-                        story.title || "User Story " + (index + 1)
-                    )}
-                </h4>
-
-                <p>
-                    ${escapeHTML(
-                        story.description || story.user_story || ""
-                    )}
-                </p>
-
-            </div>
-
-        `;
-
-    }).join("");
-
-}
-
-
-window.generateUserStory = generateUserStory;
-
-
-/* ============================================================
-   21. AI ASSISTANT
-============================================================ */
-
-function initializeChat() {
-
-    const chatForm = $("chatForm");
-
-    if (chatForm) {
-
-        chatForm.addEventListener("submit", function (event) {
-
-            event.preventDefault();
-
-            sendChatMessage();
-
-        });
-
-    }
-
-    document.querySelectorAll(".suggestion-button").forEach(button => {
-
-        button.addEventListener("click", function () {
-
-            const question =
-                this.dataset.question ||
-                this.textContent.trim();
-
-            const input = $("questionInput");
-
-            if (input) {
-
-                input.value = question;
-
-                sendChatMessage();
-
+            options: {
+                responsive: true,
+                maintainAspectRatio: false
             }
 
         });
 
+    }
+
+    const healthCanvas = getElement("healthChart");
+
+    if (healthCanvas && typeof Chart !== "undefined") {
+
+        if (healthChartInstance) {
+            healthChartInstance.destroy();
+        }
+
+        const score = Number(
+            firstAvailable(
+                data.health_score,
+                data.health?.score,
+                0
+            )
+        );
+
+        healthChartInstance = new Chart(healthCanvas, {
+
+            type: "doughnut",
+
+            data: {
+
+                labels: ["Health Score", "Remaining"],
+
+                datasets: [{
+                    data: [
+                        Math.max(0, Math.min(100, score)),
+                        100 - Math.max(0, Math.min(100, score))
+                    ]
+                }]
+
+            },
+
+            options: {
+                responsive: true,
+                maintainAspectRatio: false
+            }
+
+        });
+
+    }
+
+}
+
+
+/* ============================================================
+   13. PROJECT SCOPE
+============================================================ */
+
+async function loadScope() {
+
+    try {
+
+        const data = await fetchJSON(API.documentation);
+
+        const scope = getObject(
+            firstAvailable(
+                data.scope,
+                data.project_scope,
+                data
+            )
+        );
+
+        renderScope(scope);
+
+    } catch (error) {
+
+        console.error("Scope loading error:", error);
+
+    }
+
+}
+
+
+function renderScope(scope) {
+
+    setText(
+        "scopeProjectName",
+        firstAvailable(scope.project_name, "Project Name Not Available")
+    );
+
+    setText(
+        "scopeCompleteness",
+        `${firstAvailable(scope.completeness, scope.scope_completeness, 0)}%`
+    );
+
+    const inScope = getArray(
+        firstAvailable(scope.in_scope, scope.inScope, [])
+    );
+
+    const outScope = getArray(
+        firstAvailable(scope.out_of_scope, scope.outOfScope, [])
+    );
+
+    const deliverables = getArray(scope.deliverables);
+
+    const goals = getArray(scope.goals);
+
+    const requirements = getArray(scope.requirements);
+
+    const milestones = getArray(scope.milestones);
+
+    setText("scopeGoalCount", goals.length);
+
+    setText("scopeRequirementCount", requirements.length);
+
+    setText("scopeMilestoneCount", milestones.length);
+
+    renderList("scopeInScope", inScope);
+
+    renderList("scopeOutOfScope", outScope);
+
+    renderList("scopeDeliverables", deliverables);
+
+    renderList("scopeGoals", goals);
+
+    renderList("scopeRequirements", requirements);
+
+    renderList("scopeMilestones", milestones);
+
+}
+
+
+/* ============================================================
+   14. RISK ANALYSIS
+============================================================ */
+
+async function loadRisks() {
+
+    try {
+
+        const data = await fetchJSON(API.risks);
+
+        const risks = getArray(
+            firstAvailable(
+                data.risks,
+                data.items,
+                data
+            )
+        );
+
+        renderRiskTable(risks);
+
+    } catch {
+
+        renderRiskTable(
+            getArray(dashboardData.risks)
+        );
+
+    }
+
+}
+
+
+function renderRiskTable(risks) {
+
+    const tbody = getElement("riskTableBody");
+
+    if (!tbody) return;
+
+    if (!risks.length) {
+
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="5">No risks available.</td>
+            </tr>
+        `;
+
+        return;
+
+    }
+
+    tbody.innerHTML = risks.map((risk, index) => {
+
+        return `
+            <tr>
+
+                <td>${index + 1}</td>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(
+                            risk.description,
+                            risk.risk,
+                            risk.title,
+                            "Not Available"
+                        )
+                    )}
+                </td>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(risk.category, "General")
+                    )}
+                </td>
+
+                <td>
+                    <span class="status-badge">
+                        ${escapeHTML(
+                            firstAvailable(risk.severity, "Low")
+                        )}
+                    </span>
+                </td>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(
+                            risk.mitigation,
+                            risk.recommendation,
+                            "Review required"
+                        )
+                    )}
+                </td>
+
+            </tr>
+        `;
+
+    }).join("");
+
+}
+
+
+/* ============================================================
+   15. RISK REGISTER
+============================================================ */
+
+async function loadRiskRegister() {
+
+    try {
+
+        const data = await fetchJSON(API.riskRegister);
+
+        const risks = getArray(
+            firstAvailable(data.risks, data.items, data)
+        );
+
+        renderRiskRegister(risks);
+
+    } catch (error) {
+
+        console.error("Risk register error:", error);
+
+    }
+
+}
+
+
+function renderRiskRegister(risks) {
+
+    const tbody = getElement("riskRegisterBody");
+
+    if (!tbody) return;
+
+    if (!risks.length) {
+
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="5">No risk register data available.</td>
+            </tr>
+        `;
+
+        return;
+
+    }
+
+    tbody.innerHTML = risks.map((risk, index) => {
+
+        return `
+            <tr>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(risk.id, `RISK-${index + 1}`)
+                    )}
+                </td>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(risk.description, risk.risk, "")
+                    )}
+                </td>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(risk.severity, "Low")
+                    )}
+                </td>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(risk.owner, "Unassigned")
+                    )}
+                </td>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(risk.status, "Open")
+                    )}
+                </td>
+
+            </tr>
+        `;
+
+    }).join("");
+
+}
+
+
+/* ============================================================
+   16. BLOCKERS
+============================================================ */
+
+async function loadBlockers() {
+
+    try {
+
+        const data = await fetchJSON(API.blockers);
+
+        const blockers = getArray(
+            firstAvailable(data.blockers, data.items, data)
+        );
+
+        renderBlockers(blockers);
+
+    } catch (error) {
+
+        console.error("Blocker loading error:", error);
+
+    }
+
+}
+
+
+function renderBlockers(blockers) {
+
+    const tbody = getElement("blockerTableBody");
+
+    if (!tbody) return;
+
+    if (!blockers.length) {
+
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="5">No blockers available.</td>
+            </tr>
+        `;
+
+        return;
+
+    }
+
+    tbody.innerHTML = blockers.map((blocker, index) => {
+
+        return `
+            <tr>
+
+                <td>${index + 1}</td>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(
+                            blocker.description,
+                            blocker.blocker,
+                            blocker.title,
+                            ""
+                        )
+                    )}
+                </td>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(blocker.impact, "Not Available")
+                    )}
+                </td>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(
+                            blocker.priority,
+                            blocker.severity,
+                            "Medium"
+                        )
+                    )}
+                </td>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(blocker.status, "Open")
+                    )}
+                </td>
+
+            </tr>
+        `;
+
+    }).join("");
+
+}
+
+
+/* ============================================================
+   17. ACTION ITEMS
+============================================================ */
+
+async function loadActionItems() {
+
+    try {
+
+        const data = await fetchJSON(API.actionItems);
+
+        const actions = getArray(
+            firstAvailable(data.action_items, data.actions, data.items, data)
+        );
+
+        renderActionItems(actions);
+
+    } catch (error) {
+
+        console.error("Action items loading error:", error);
+
+    }
+
+}
+
+
+function renderActionItems(actions) {
+
+    const tbody = getElement("actionTableBody");
+
+    if (!tbody) return;
+
+    if (!actions.length) {
+
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="5">No action items available.</td>
+            </tr>
+        `;
+
+        return;
+
+    }
+
+    tbody.innerHTML = actions.map((action, index) => {
+
+        return `
+            <tr>
+
+                <td>${index + 1}</td>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(
+                            action.description,
+                            action.action,
+                            action.title,
+                            ""
+                        )
+                    )}
+                </td>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(action.priority, "Medium")
+                    )}
+                </td>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(action.owner, "Unassigned")
+                    )}
+                </td>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(action.status, "Pending")
+                    )}
+                </td>
+
+            </tr>
+        `;
+
+    }).join("");
+
+}
+
+
+/* ============================================================
+   18. DELIVERY FORECAST
+============================================================ */
+
+async function loadForecast() {
+
+    try {
+
+        const data = await fetchJSON(API.forecast);
+
+        const forecast = getObject(
+            firstAvailable(data.forecast, data)
+        );
+
+        renderForecast(forecast);
+
+    } catch (error) {
+
+        console.error("Forecast loading error:", error);
+
+    }
+
+}
+
+
+function renderForecast(forecast) {
+
+    setText(
+        "forecastStatus",
+        firstAvailable(forecast.status, "Not Available")
+    );
+
+    setText(
+        "forecastCompletion",
+        firstAvailable(
+            forecast.expected_completion,
+            forecast.completion_date,
+            "--"
+        )
+    );
+
+    setText(
+        "completedActions",
+        firstAvailable(forecast.completed_actions, 0)
+    );
+
+    setText(
+        "pendingActionCount",
+        firstAvailable(forecast.pending_actions, 0)
+    );
+
+    setHTML(
+        "forecastPrediction",
+        `<p>${escapeHTML(
+            firstAvailable(
+                forecast.prediction,
+                forecast.summary,
+                "No forecast prediction available."
+            )
+        )}</p>`
+    );
+
+    setText(
+        "forecastHighRisks",
+        firstAvailable(forecast.high_risks, 0)
+    );
+
+    setText(
+        "forecastMediumRisks",
+        firstAvailable(forecast.medium_risks, 0)
+    );
+
+    setText(
+        "forecastBlockers",
+        firstAvailable(forecast.blocker_count, 0)
+    );
+
+    renderList(
+        "forecastRecommendations",
+        forecast.recommendations
+    );
+
+    const milestones = getArray(forecast.milestones);
+
+    const tbody = getElement("forecastTableBody");
+
+    if (!tbody) return;
+
+    if (!milestones.length) {
+
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="3">No forecast details available.</td>
+            </tr>
+        `;
+
+        return;
+
+    }
+
+    tbody.innerHTML = milestones.map(item => {
+
+        return `
+            <tr>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(item.name, item.milestone, "Milestone")
+                    )}
+                </td>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(item.expected_date, item.date, "--")
+                    )}
+                </td>
+
+                <td>
+                    ${escapeHTML(
+                        firstAvailable(item.status, "Pending")
+                    )}
+                </td>
+
+            </tr>
+        `;
+
+    }).join("");
+
+}
+
+
+/* ============================================================
+   19. ANALYTICS
+============================================================ */
+
+async function loadAnalytics() {
+
+    try {
+
+        const data = await fetchJSON(API.analytics);
+
+        const analytics = getObject(
+            firstAvailable(data.analytics, data)
+        );
+
+        renderAnalytics(analytics);
+
+    } catch (error) {
+
+        console.error("Analytics loading error:", error);
+
+    }
+
+}
+
+
+function renderAnalytics(data) {
+
+    setText(
+        "analyticsHealthScore",
+        firstAvailable(data.health_score, "--")
+    );
+
+    setText(
+        "analyticsRiskCount",
+        firstAvailable(data.risk_count, getArray(data.risks).length, 0)
+    );
+
+    setText(
+        "analyticsBlockerCount",
+        firstAvailable(data.blocker_count, getArray(data.blockers).length, 0)
+    );
+
+    setText(
+        "analyticsActionCount",
+        firstAvailable(
+            data.action_count,
+            getArray(data.action_items).length,
+            0
+        )
+    );
+
+    renderAnalyticsCharts(data);
+
+}
+
+
+function renderAnalyticsCharts(data) {
+
+    if (typeof Chart === "undefined") return;
+
+    const riskCanvas = getElement("analyticsRiskChart");
+
+    if (riskCanvas) {
+
+        const risks = getArray(data.risks);
+
+        const counts = {
+            High: 0,
+            Medium: 0,
+            Low: 0
+        };
+
+        risks.forEach(risk => {
+
+            const severity = String(risk.severity || "Low").toLowerCase();
+
+            if (severity.includes("high") || severity.includes("critical")) {
+                counts.High++;
+            } else if (severity.includes("medium")) {
+                counts.Medium++;
+            } else {
+                counts.Low++;
+            }
+
+        });
+
+        if (analyticsRiskChartInstance) {
+            analyticsRiskChartInstance.destroy();
+        }
+
+        analyticsRiskChartInstance = new Chart(riskCanvas, {
+
+            type: "bar",
+
+            data: {
+
+                labels: ["High", "Medium", "Low"],
+
+                datasets: [{
+                    label: "Risk Count",
+                    data: [counts.High, counts.Medium, counts.Low]
+                }]
+
+            },
+
+            options: {
+                responsive: true,
+                maintainAspectRatio: false
+            }
+
+        });
+
+    }
+
+    const progressCanvas = getElement("analyticsProgressChart");
+
+    if (progressCanvas) {
+
+        if (analyticsProgressChartInstance) {
+            analyticsProgressChartInstance.destroy();
+        }
+
+        analyticsProgressChartInstance = new Chart(progressCanvas, {
+
+            type: "line",
+
+            data: {
+
+                labels: ["Project Progress"],
+
+                datasets: [{
+                    label: "Progress %",
+                    data: [
+                        Number(
+                            firstAvailable(
+                                data.progress,
+                                data.progress_percentage,
+                                0
+                            )
+                        )
+                    ]
+                }]
+
+            },
+
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: {
+                        min: 0,
+                        max: 100
+                    }
+                }
+            }
+
+        });
+
+    }
+
+}
+
+
+/* ============================================================
+   20. DOCUMENTATION
+============================================================ */
+
+async function loadDocumentation() {
+
+    try {
+
+        const data = await fetchJSON(API.documentation);
+
+        const documentation = getObject(
+            firstAvailable(data.documentation, data)
+        );
+
+        setHTML(
+            "documentationSummary",
+            `<p>${escapeHTML(
+                firstAvailable(
+                    documentation.summary,
+                    documentation.project_summary,
+                    "No project summary available."
+                )
+            )}</p>`
+        );
+
+        renderList(
+            "documentationInScope",
+            firstAvailable(
+                documentation.in_scope,
+                documentation.scope?.in_scope,
+                []
+            )
+        );
+
+        renderList(
+            "documentationOutOfScope",
+            firstAvailable(
+                documentation.out_of_scope,
+                documentation.scope?.out_of_scope,
+                []
+            )
+        );
+
+        renderList(
+            "documentationDeliverables",
+            documentation.deliverables
+        );
+
+        setText(
+            "documentationRiskCount",
+            firstAvailable(documentation.risk_count, 0)
+        );
+
+        setText(
+            "documentationBlockerCount",
+            firstAvailable(documentation.blocker_count, 0)
+        );
+
+        setText(
+            "documentationActionCount",
+            firstAvailable(documentation.action_count, 0)
+        );
+
+    } catch (error) {
+
+        console.error("Documentation loading error:", error);
+
+    }
+
+}
+
+
+/* ============================================================
+   21. USER STORY GENERATOR
+============================================================ */
+
+function initializeUserStoryGenerator() {
+
+    const form = getElement("userStoryForm");
+
+    if (!form) return;
+
+    form.addEventListener("submit", async event => {
+
+        event.preventDefault();
+
+        const requirement =
+            getElement("requirementInput")?.value.trim();
+
+        if (!requirement) {
+
+            showMessage(
+                "storyStatus",
+                "Please enter a project requirement.",
+                "error"
+            );
+
+            return;
+
+        }
+
+        const button = getElement("generateStoryButton");
+
+        if (button) {
+            button.disabled = true;
+            button.textContent = "Generating...";
+        }
+
+        try {
+
+            const data = await fetchJSON(API.userStories, {
+
+                method: "POST",
+
+                headers: {
+                    "Content-Type": "application/json"
+                },
+
+                body: JSON.stringify({
+                    requirement: requirement
+                })
+
+            });
+
+            const story = getObject(
+                firstAvailable(data.user_story, data.story, data)
+            );
+
+            setHTML(
+                "userStoryOutput",
+                `<p>${escapeHTML(
+                    firstAvailable(
+                        story.user_story,
+                        story.story,
+                        story.description,
+                        "No user story returned."
+                    )
+                )}</p>`
+            );
+
+            renderList(
+                "acceptanceCriteria",
+                firstAvailable(
+                    story.acceptance_criteria,
+                    story.acceptanceCriteria,
+                    []
+                )
+            );
+
+            showMessage(
+                "storyStatus",
+                data.message || "User story generated successfully.",
+                "success"
+            );
+
+            await loadUserStories();
+
+        } catch (error) {
+
+            showMessage(
+                "storyStatus",
+                error.message,
+                "error"
+            );
+
+        } finally {
+
+            if (button) {
+                button.disabled = false;
+                button.innerHTML = `
+                    <i class="fas fa-magic"></i>
+                    Generate User Story
+                `;
+            }
+
+        }
+
     });
 
 }
 
 
-function addChatMessage(message, sender = "user") {
+async function loadUserStories() {
 
-    const container = $("chatMessages");
+    try {
+
+        const data = await fetchJSON(API.userStories);
+
+        const stories = getArray(
+            firstAvailable(data.user_stories, data.stories, data)
+        );
+
+        const container = getElement("userStoriesList");
+
+        if (!container) return;
+
+        if (!stories.length) {
+
+            showEmptyMessage(
+                "userStoriesList",
+                "No saved user stories available."
+            );
+
+            return;
+
+        }
+
+        container.innerHTML = stories.map((story, index) => {
+
+            return `
+                <div class="user-story-card">
+
+                    <h4>User Story ${index + 1}</h4>
+
+                    <p>
+                        ${escapeHTML(
+                            firstAvailable(
+                                story.user_story,
+                                story.story,
+                                story.description,
+                                ""
+                            )
+                        )}
+                    </p>
+
+                </div>
+            `;
+
+        }).join("");
+
+    } catch (error) {
+
+        console.error("User stories loading error:", error);
+
+    }
+
+}
+
+
+/* ============================================================
+   22. AI ASSISTANT
+============================================================ */
+
+function initializeChat() {
+
+    const chatForm = getElement("chatForm");
+
+    if (!chatForm) return;
+
+    chatForm.addEventListener("submit", async event => {
+
+        event.preventDefault();
+
+        const input = getElement("questionInput");
+
+        const question = input?.value.trim();
+
+        if (!question) return;
+
+        input.value = "";
+
+        addChatMessage(question, "user");
+
+        await sendChatQuestion(question);
+
+    });
+
+
+    document.querySelectorAll(".suggestion-button").forEach(button => {
+
+        button.addEventListener("click", async () => {
+
+            const question = button.dataset.question;
+
+            if (!question) return;
+
+            addChatMessage(question, "user");
+
+            await sendChatQuestion(question);
+
+        });
+
+    });
+
+}
+
+
+function addChatMessage(message, sender) {
+
+    const container = getElement("chatMessages");
 
     if (!container) return;
 
     const messageElement = document.createElement("div");
 
-    messageElement.className =
-        "chat-message " + sender;
+    messageElement.className = `chat-message ${sender}`;
 
     const content = document.createElement("div");
 
@@ -1717,57 +2305,65 @@ function addChatMessage(message, sender = "user") {
 }
 
 
-async function sendChatMessage() {
+async function sendChatQuestion(question) {
 
-    const input = $("questionInput");
-
-    if (!input) return;
-
-    const message = input.value.trim();
-
-    if (!message) return;
-
-    addChatMessage(message, "user");
-
-    input.value = "";
-
-    showStatus(
+    showMessage(
         "chatStatus",
-        "Assistant is thinking...",
+        "Assistant is processing your question...",
         "info"
     );
 
     try {
 
-        const result = await apiRequest("/ask", {
+        let data;
 
-            method: "POST",
+        try {
 
-            headers: {
-                "Content-Type": "application/json"
-            },
+            data = await fetchJSON(API.ragChat, {
 
-            body: JSON.stringify({
+                method: "POST",
 
-                message: message,
+                headers: {
+                    "Content-Type": "application/json"
+                },
 
-                query: message,
+                body: JSON.stringify({
+                    question: question,
+                    message: question
+                })
 
-                question: message
+            });
 
-            })
+        } catch {
 
-        });
+            data = await fetchJSON(API.ask, {
 
-        const answer =
-            result.answer ||
-            result.response ||
-            result.message ||
-            "No answer received.";
+                method: "POST",
+
+                headers: {
+                    "Content-Type": "application/json"
+                },
+
+                body: JSON.stringify({
+                    question: question,
+                    message: question
+                })
+
+            });
+
+        }
+
+        const answer = firstAvailable(
+            data.answer,
+            data.response,
+            data.message,
+            data.result,
+            "No answer available."
+        );
 
         addChatMessage(answer, "assistant");
 
-        showStatus(
+        showMessage(
             "chatStatus",
             "Response received.",
             "success"
@@ -1776,11 +2372,11 @@ async function sendChatMessage() {
     } catch (error) {
 
         addChatMessage(
-            "Sorry, I could not process your question. " + error.message,
+            `Unable to process your question: ${error.message}`,
             "assistant"
         );
 
-        showStatus(
+        showMessage(
             "chatStatus",
             error.message,
             "error"
@@ -1791,334 +2387,223 @@ async function sendChatMessage() {
 }
 
 
-window.sendChatMessage = sendChatMessage;
-
-
 /* ============================================================
-   22. EXPORT PDF
+   23. PDF EXPORT
 ============================================================ */
 
-async function exportPDF() {
+function initializeExports() {
 
-    try {
+    const pdfButtons = [
+        "exportPdf",
+        "exportPdfButton"
+    ];
 
-        showNotification(
-            "Generating PDF report...",
-            "info"
-        );
+    pdfButtons.forEach(id => {
 
-        const response = await fetch("/api/export/pdf");
-
-        if (!response.ok) {
-
-            const result = await response.json();
-
-            throw new Error(
-                result.error || "PDF export failed."
-            );
-
-        }
-
-        const blob = await response.blob();
-
-        downloadBlob(
-            blob,
-            "Project_Risk_Advisor_Report.pdf"
-        );
-
-        showNotification(
-            "PDF report downloaded successfully."
-        );
-
-    } catch (error) {
-
-        showNotification(
-            error.message,
-            "error"
-        );
-
-    }
-
-}
-
-
-window.exportPDF = exportPDF;
-
-
-/* ============================================================
-   23. EXPORT EXCEL
-============================================================ */
-
-async function exportExcel() {
-
-    try {
-
-        showNotification(
-            "Generating Excel report...",
-            "info"
-        );
-
-        const response = await fetch("/api/export/excel");
-
-        if (!response.ok) {
-
-            const result = await response.json();
-
-            throw new Error(
-                result.error || "Excel export failed."
-            );
-
-        }
-
-        const blob = await response.blob();
-
-        downloadBlob(
-            blob,
-            "Project_Risk_Advisor_Report.xlsx"
-        );
-
-        showNotification(
-            "Excel report downloaded successfully."
-        );
-
-    } catch (error) {
-
-        showNotification(
-            error.message,
-            "error"
-        );
-
-    }
-
-}
-
-
-window.exportExcel = exportExcel;
-
-
-/* ============================================================
-   24. DOWNLOAD HELPER
-============================================================ */
-
-function downloadBlob(blob, filename) {
-
-    const url = window.URL.createObjectURL(blob);
-
-    const link = document.createElement("a");
-
-    link.href = url;
-
-    link.download = filename;
-
-    document.body.appendChild(link);
-
-    link.click();
-
-    link.remove();
-
-    window.URL.revokeObjectURL(url);
-
-}
-
-
-/* ============================================================
-   25. SYSTEM TEST
-============================================================ */
-
-async function runSystemTest() {
-
-    const button = $("runSystemTest");
-
-    if (button) {
-
-        button.disabled = true;
-
-        button.textContent = "Testing...";
-
-    }
-
-    showStatus(
-        "systemTestStatus",
-        "Running system tests...",
-        "info"
-    );
-
-    try {
-
-        const result = await apiRequest("/health");
-
-        showStatus(
-            "systemTestStatus",
-            JSON.stringify(result, null, 2),
-            "success"
-        );
-
-        showNotification(
-            "System health check completed."
-        );
-
-    } catch (error) {
-
-        showStatus(
-            "systemTestStatus",
-            error.message,
-            "error"
-        );
-
-    } finally {
+        const button = getElement(id);
 
         if (button) {
 
-            button.disabled = false;
+            button.addEventListener("click", () => {
 
-            button.textContent = "Run System Test";
+                window.location.href = API.exportPdf;
+
+            });
 
         }
 
-    }
-
-}
+    });
 
 
-window.runSystemTest = runSystemTest;
+    const excelButtons = [
+        "exportExcel",
+        "exportExcelButton"
+    ];
 
+    excelButtons.forEach(id => {
 
-/* ============================================================
-   26. EXPORT BUTTON INITIALIZATION
-============================================================ */
+        const button = getElement(id);
 
-function initializeExportButtons() {
+        if (button) {
 
-    const pdfButton = $("exportPdf");
+            button.addEventListener("click", () => {
 
-    const excelButton = $("exportExcel");
+                window.location.href = API.exportExcel;
 
-    if (pdfButton) {
+            });
 
-        pdfButton.addEventListener("click", exportPDF);
+        }
 
-    }
-
-    if (excelButton) {
-
-        excelButton.addEventListener("click", exportExcel);
-
-    }
+    });
 
 }
 
 
 /* ============================================================
-   27. ANALYZE BUTTON INITIALIZATION
+   24. SYSTEM TESTING
 ============================================================ */
 
-function initializeAnalyzeButton() {
+function initializeSystemTesting() {
 
-    const button = $("analyzeButton");
+    const button = getElement("runSystemTest");
 
-    if (button) {
+    if (!button) return;
 
-        button.addEventListener("click", function (event) {
+    button.addEventListener("click", async () => {
 
-            event.preventDefault();
+        button.disabled = true;
 
-            analyzeProject();
+        button.innerHTML = `
+            <i class="fas fa-spinner fa-spin"></i>
+            Running Tests...
+        `;
 
-        });
+        try {
 
-    }
+            let data;
+
+            try {
+
+                data = await fetchJSON(API.systemTest);
+
+            } catch {
+
+                data = await fetchJSON(API.status);
+
+            }
+
+            const results = getArray(
+                firstAvailable(data.tests, data.results, [])
+            );
+
+            if (results.length) {
+
+                const html = results.map(test => {
+
+                    const name =
+                        typeof test === "string"
+                            ? test
+                            : firstAvailable(test.name, test.test, "Test");
+
+                    const status =
+                        typeof test === "object"
+                            ? firstAvailable(test.status, "Completed")
+                            : "Completed";
+
+                    return `
+                        <div class="system-test-item">
+                            <span>${escapeHTML(name)}</span>
+                            <strong>${escapeHTML(status)}</strong>
+                        </div>
+                    `;
+
+                }).join("");
+
+                setHTML("systemTestStatus", html);
+
+            } else {
+
+                setHTML(
+                    "systemTestStatus",
+                    `<p>${escapeHTML(
+                        firstAvailable(
+                            data.message,
+                            data.status,
+                            "System test completed."
+                        )
+                    )}</p>`
+                );
+
+            }
+
+        } catch (error) {
+
+            showMessage(
+                "systemTestStatus",
+                error.message,
+                "error"
+            );
+
+        } finally {
+
+            button.disabled = false;
+
+            button.innerHTML = `
+                <i class="fas fa-play"></i>
+                Run System Test
+            `;
+
+        }
+
+    });
 
 }
 
 
 /* ============================================================
-   28. STORY BUTTON INITIALIZATION
+   25. REFRESH BUTTON
 ============================================================ */
 
-function initializeStoryButton() {
+function initializeRefresh() {
 
-    const button = $("generateStoryButton");
+    const button = getElement("refreshDashboard");
 
-    if (button) {
+    if (!button) return;
 
-        button.addEventListener("click", function (event) {
+    button.addEventListener("click", async () => {
 
-            event.preventDefault();
+        button.disabled = true;
 
-            generateUserStory();
+        try {
 
-        });
+            await refreshAllData();
 
-    }
+        } finally {
+
+            button.disabled = false;
+
+        }
+
+    });
 
 }
 
 
 /* ============================================================
-   29. SYSTEM TEST BUTTON INITIALIZATION
+   26. INITIALIZE APPLICATION
 ============================================================ */
 
-function initializeSystemTestButton() {
+async function initializeApp() {
 
-    const button = $("runSystemTest");
-
-    if (button) {
-
-        button.addEventListener("click", function (event) {
-
-            event.preventDefault();
-
-            runSystemTest();
-
-        });
-
-    }
-
-}
-
-
-/* ============================================================
-   30. INITIALIZE APPLICATION
-============================================================ */
-
-async function initializeApplication() {
-
-    console.log(
-        "Project Risk Advisor Initialized"
-    );
-
-    initializeDate();
+    initializeHeader();
 
     initializeNavigation();
 
-    initializeFileUpload();
+    initializeFileSelection();
+
+    initializeUpload();
+
+    initializeAnalysis();
+
+    initializeUserStoryGenerator();
 
     initializeChat();
 
-    initializeExportButtons();
+    initializeExports();
 
-    initializeAnalyzeButton();
+    initializeSystemTesting();
 
-    initializeStoryButton();
+    initializeRefresh();
 
-    initializeSystemTestButton();
+    await loadUploadedFiles();
 
-    await refreshDashboard();
+    await loadDashboard();
+
+    console.log(
+        "Project Risk Advisor frontend initialized successfully."
+    );
 
 }
 
 
-/* ============================================================
-   31. DOM READY
-============================================================ */
-
-document.addEventListener("DOMContentLoaded", function () {
-
-    initializeApplication();
-
-});
-
-
-/* ============================================================
-   END OF PROJECT RISK ADVISOR SCRIPT
-============================================================ */
+document.addEventListener("DOMContentLoaded", initializeApp);
